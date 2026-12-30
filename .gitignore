@@ -1,0 +1,26 @@
+# Downloaded filings, volume files and the databases built from them.
+# They are large, and anyone can rebuild them with the scripts.
+data/
+*.duckdb
+*.duckdb.wal
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Private settings, such as your email or keys
+.env
+.env.*
+!.env.example
+
+# Downloads of this project
+*.zip
+
+# Mac and editors
+.DS_Store
+.vscode/
+.idea/
