@@ -24,3 +24,6 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
+
+# Web app: the source and the finished build are kept, its tools are not
+node_modules/

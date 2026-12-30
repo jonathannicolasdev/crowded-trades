@@ -12,8 +12,9 @@ from datetime import date
 from common import NOTICE, open_all, print_table
 
 VOLUME_NOTE = """- Daily volume is SEC exchange volume plus FINRA off-exchange volume, averaged over the last
-  20 trading days of the quarter. It leaves out the opening and closing auctions, so real
-  volume is somewhat higher and real selling somewhat faster than shown.
+  20 trading days of the quarter. THIS IS TOO LOW, by a different amount for each stock: only
+  about half of the real volume for Mastercard. It is also missing for foreign companies and
+  REITs. So days to sell is too high, and the order of this ranking is not reliable yet.
 - "Days to sell" assumes these funds sell together, at {pace:g}% of a normal day's trading.
   In a panic, volume and prices would both be different."""
 
@@ -50,9 +51,8 @@ def show_ranking(db, quarter, before, args) -> None:
     print(f"CROWDED STOCKS on {quarter}: {len(rows):,} stocks held by {args.min_funds} or more of {count} funds\n")
     if args.sort == "focused":
         rows = sorted((r for r in rows if r[1]), key=lambda r: r[1])
-    print_table(["Rank", "Focused", "Ticker", "Company", "Funds", "Change", "Focused funds", "Avg weight", "Held $m",
-                 "Days to sell", "Shares change", "Score", "Latest filing"],
-                [(r[0], r[1], r[2], r[3][:28], r[4], "" if r[5] is None else f"{r[5]:+d}", r[6], percent(r[7]), r[8],
+    print_table(["Rank", "Focused", "Ticker", "Company", "Funds", "Change", "Weight", "Held $m", "Days", "Shares", "Score", "Filed"],
+                [(r[0], r[1], r[2], r[3][:22], r[4], "" if r[5] is None else f"{r[5]:+d}", percent(r[7]), r[8],
                   f"{r[9]:,.1f}", "split?" if r[11] else percent(r[10], 0, True), f"{r[12]:.2f}", r[13])
                  for r in rows[:args.top]])
     left_out = db.execute("""SELECT coalesce(ticker, issuer) FROM crowding(?, ?, ?, false, ?, ?)
@@ -61,7 +61,8 @@ def show_ranking(db, quarter, before, args) -> None:
 HOW TO READ IT
 - Funds: how many of your funds own it. Change: compared with one quarter earlier.
 - Focused: the same ranking without the multi-manager and quant funds, which own a bit of everything.
-- Avg weight: how big the position is for the average fund that owns it.
+- Weight: how big the position is for the average fund that owns it.
+- Days: days to sell. TOO HIGH for now, see the end. Shares: change in shares held.
 - Score: the average of four scores from 0 to 1, for funds, change, weight and days to sell.
 - split?: the company probably split its shares, so the change in shares means nothing.""")
     if not before:

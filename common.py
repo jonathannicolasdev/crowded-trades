@@ -53,7 +53,7 @@ def print_table(headers: list[str], rows: list[tuple]) -> None:
     """Numbers line up on the right, words on the left."""
     text = [["" if v is None else f"{v:,}" if isinstance(v, int) else str(v) for v in row] for row in rows]
     widths = [max(len(line[i]) for line in [headers, *text]) for i in range(len(headers))]
-    number = re.compile(r"[-+]?[\d,.]+%?")
+    number = re.compile(r"[-+]?[\d,.]+%?|split\?")
     right = [all(number.fullmatch(line[i]) for line in text if line[i]) for i in range(len(headers))]
     for line in [headers, ["-" * w for w in widths], *text]:
         print("  ".join(c.rjust(w) if r else c.ljust(w) for c, w, r in zip(line, widths, right)).rstrip())

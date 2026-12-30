@@ -11,7 +11,7 @@ This project reads the SEC's free 13F filings, ranks stocks by how **crowded** t
 | Stage | What it does | Status |
 |---|---|---|
 | 1 | Load filings from 30 hedge funds, with amendments and options handled correctly | ✅ Built |
-| 2 | Rank stocks by crowding | ✅ Built |
+| 2 | Rank stocks by crowding, and explore the result in a web app | 🔧 Works, but the volume source is being replaced |
 | 3 | Exit game: when does holding stop being the best choice? | Planned |
 | 4 | Explain why funds own a stock, using AI that cites its sources | Planned |
 | 5 | Test on the past: did crowded stocks fall more? | Planned |
@@ -70,6 +70,28 @@ python check_crowding.py
 python crowd.py
 ```
 
+## 🖥️ See it in your browser
+
+```bash
+python app.py
+```
+
+It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it.
+
+- **Who owns what:** every crowded stock against every fund. Darker means a bigger share of that fund.
+- **What changed:** where funds bought in or sold out since last quarter.
+- **The funds:** how much of each fund sits in the most crowded stocks.
+
+Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
+
+The page is built with React. The finished build is included, so you don't need Node to run it. To change it, install [Node](https://nodejs.org/), then:
+
+```bash
+cd web
+npm install
+npm run build
+```
+
 ## 🔍 Things to try
 
 | To | Run |
@@ -117,7 +139,11 @@ Each measure becomes a score from 0 to 1 by comparing the stock with the others.
 | Volume off exchanges | [FINRA daily files](https://www.finra.org/finra-data/browse-catalog/short-sale-volume) |
 | CUSIP to ticker | [SEC fails-to-deliver files](https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data), used only as a dictionary |
 
-Volume is averaged over the last 20 trading days of the quarter. It leaves out the opening and closing auctions, so days to sell are somewhat overstated. For Apple on October 1, 2019, the two sources add up to 88% of the volume usually quoted.
+### Known problem: trading volume
+
+**Days to sell is not reliable yet.** The two volume sources above miss the opening and closing auctions, and the share they miss differs from stock to stock. They add up to 88% of published volume for Apple on October 1, 2019, but only about half for Mastercard in September 2026. Foreign companies and REITs are missing completely.
+
+So days to sell is too high, and the ranking from `crowd.py` can be in the wrong order. The web app leaves days to sell out and ranks on the other three measures. Replacing the volume source is next.
 
 ## ⚠️ Good to know
 
@@ -142,9 +168,12 @@ Volume is averaged over the last 20 trading days of the quarter. It leaves out t
 | `crowding.sql` | Rules for crowding |
 | `check_crowding.py` | Checks tickers and volume |
 | `crowd.py` | Shows the ranking, or one stock |
+| `app.py` | Serves the web app |
+| `web/src/` | The web app's React code |
+| `web/dist/` | The finished build that `app.py` serves |
 | `common.py` | Code the scripts share |
 | `tests/` | Tests with small made-up filings |
 
 ## Built with
 
-[DuckDB](https://duckdb.org/) · [Python](https://www.python.org/) · [HTTPX](https://www.python-httpx.org/) · [pytest](https://pytest.org/)
+[DuckDB](https://duckdb.org/) · [FastAPI](https://fastapi.tiangolo.com/) · [React](https://react.dev/) · [Python](https://www.python.org/) · [HTTPX](https://www.python-httpx.org/) · [pytest](https://pytest.org/)
