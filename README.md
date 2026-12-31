@@ -2,7 +2,11 @@
 
 Which stocks do the same hedge funds own, and how long would it take them all to get out?
 
-This project reads the SEC's free 13F filings, ranks stocks by how **crowded** they are, and shows the filing behind each number. It runs on your own computer. You need one free account, for trading volume.
+Picture a full cinema with one small door. It's fine until everyone wants to leave at once. A stock is **crowded** when many funds own it and it would take them a long time to sell.
+
+This project reads the SEC's free 13F filings, ranks stocks by how crowded they are, and links each position to the filing it came from. It runs on your own computer. You need one free account, for trading volume.
+
+**An example with made-up numbers:** 10 funds own 30 million shares of a company, and 5 million shares trade on a normal day. If together the funds can be 20% of that trading, they sell 1 million a day and need **30 trading days, about 6 weeks**, to get out.
 
 > **For learning, not trading signals.** 13F filings leave out short positions and are public up to 45 days after the quarter ends.
 
@@ -25,6 +29,7 @@ flowchart LR
     C["Massive volume<br/>how much trades each day"] --> D
     D --> E["Checks"]
     D --> F["Crowding ranking"]
+    F --> G["Web app"]
     style D fill:#1746c7,color:#fff,stroke:#1746c7
     style F fill:#c2185b,color:#fff,stroke:#c2185b
 ```
@@ -37,7 +42,7 @@ Three rules hold at every stage:
 
 ## 🚀 Run it
 
-You need Python 3.11 or newer. The downloads are about 250 MB.
+You need Python 3.11 or newer. The first setup downloads about 250 MB and takes around 15 minutes, mostly waiting.
 
 ```bash
 git clone https://github.com/jonathannicolasdev/crowded-trades.git
@@ -76,14 +81,22 @@ python crowd.py
 python app.py
 ```
 
-It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it.
+It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it. No internet connection is needed once the data is loaded.
+
+**To open it again another day:**
+
+```bash
+cd crowded-trades
+source .venv/bin/activate
+python app.py
+```
 
 - **Summary:** the most crowded stocks in plain words. Pick one to see who owns it, how long selling would take and what changed.
 - **Who owns what:** every crowded stock against every fund, with its days to sell. Darker (or brighter, in dark mode) means a bigger share of that fund.
 - **What changed:** where funds bought in or sold out since last quarter.
 - **The funds:** how much of each fund sits in the most crowded stocks.
 
-Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
+You can change how fast the funds sell, or hide the five that own a bit of everything. Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
 
 The page is built with React. The finished build is included, so you don't need Node to run it. To change it, install [Node](https://nodejs.org/), then:
 
@@ -93,7 +106,24 @@ npm install
 npm run build
 ```
 
+## 🔄 When new filings come out
+
+Funds file up to 45 days after each quarter ends, and the SEC publishes the combined data a few weeks later. Then run:
+
+```bash
+export SEC_EMAIL="you@example.com"
+python download.py
+python build.py
+python check.py
+python market.py
+python check_crowding.py
+```
+
+Files you already have are not downloaded again.
+
 ## 🔍 Things to try
+
+These run in the Terminal, from the project folder.
 
 | To | Run |
 |---|---|
@@ -116,7 +146,7 @@ Only company stocks held by 3 or more funds are ranked. ETFs, warrants, preferre
 | Days to sell | All their shares ÷ 20% of an average day's volume |
 | Change | Funds owning it now, minus one quarter earlier. Only funds with both reports count |
 
-Each measure becomes a score from 0 to 1 by comparing the stock with the others. The crowding score is their average. **The equal weights and the 20% are assumptions, not facts.**
+Each measure becomes a score by comparing the stock with all the others. The crowding score is the average of the four, shown from 0 to 100 in the app and from 0 to 1 in the Terminal. **The equal weights and the 20% are assumptions, not facts.**
 
 ## 📝 How filings are handled
 
@@ -145,7 +175,7 @@ Each measure becomes a score from 0 to 1 by comparing the stock with the others.
 
 **A lesson from version one.** It added up two free government sources instead. They looked fine for Apple (88% of published volume), but found only about half for Mastercard and nothing for foreign companies or property trusts. `check_crowding.py` now compares five very different stocks with published figures.
 
-Massive's free plan is for personal use. The data it sends stays in `data/`, which Git ignores, so please don't publish it.
+Massive's free plan is for personal use. The data it sends stays in `data/`, which Git ignores, so please don't publish it. That includes screenshots showing days to sell, unless Massive's terms allow it.
 
 ## ⚠️ Good to know
 
@@ -174,7 +204,7 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `web/src/` | The web app's React code |
 | `web/dist/` | The finished build that `app.py` serves |
 | `common.py` | Code the scripts share |
-| `tests/` | Tests with small made-up filings |
+| `tests/` | Tests with small made-up filings and prices |
 
 ## Built with
 
