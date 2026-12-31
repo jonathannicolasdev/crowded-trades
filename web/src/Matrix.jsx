@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { STEP_LABELS, STYLES, STYLE_NAMES, money, percent, signed, step, whole } from "./format.js";
+import { STEP_LABELS, STYLES, STYLE_NAMES, days, money, percent, signed, step, whole } from "./format.js";
 
 const PAGE = 40;
 const COLUMNS = {
@@ -7,6 +7,7 @@ const COLUMNS = {
   funds: ["Funds", (a, b) => b.funds - a.funds],
   funds_change: ["Change", (a, b) => (b.funds_change ?? -99) - (a.funds_change ?? -99)],
   avg_weight: ["Avg size", (a, b) => b.avg_weight - a.avg_weight],
+  days_to_sell: ["Days to sell", (a, b) => b.days_to_sell - a.days_to_sell],
 };
 const STATUS = { new: "Bought this quarter", sold: "Sold out this quarter", held: "Also held last quarter", unknown: "No earlier report to compare" };
 
@@ -43,7 +44,7 @@ export default function Matrix({ stocks, total, funds, open, searching }) {
           <thead>
             <tr className="groups">
               <td className="name" />
-              <td colSpan={4} />
+              <td colSpan={5} />
               {groups.map(([style, n]) => <th key={style} colSpan={n} scope="colgroup"><span>{n > 2 ? STYLE_NAMES[style] : ""}</span></th>)}
             </tr>
             <tr>
@@ -70,6 +71,7 @@ export default function Matrix({ stocks, total, funds, open, searching }) {
                 <td className="number">{s.funds}</td>
                 <td className="number">{signed(s.funds_change)}</td>
                 <td className="number">{percent(s.avg_weight)}</td>
+                <td className="number">{days(s.days_to_sell)}</td>
                 {funds.map((f) => {
                   const cell = s.cells[f.fund];
                   const kind = !cell ? "" : cell[1] === "sold" ? "sold" : `s${step(cell[0])} ${cell[1] === "new" ? "new" : ""}`;

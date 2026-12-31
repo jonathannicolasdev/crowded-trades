@@ -15,6 +15,7 @@ function App() {
   const [tab, setTab] = useState("matrix");
   const [focused, setFocused] = useState(false);
   const [search, setSearch] = useState("");
+  const [pace, setPace] = useState(20);
   const [open, setOpen] = useState(null); // { stock } or { fund }
 
   useEffect(() => {
@@ -32,14 +33,16 @@ function App() {
     [board, focused]);
   const stocks = useMemo(() => {
     if (!board) return [];
-    if (!focused) return board.stocks;
+    // Days to sell simply scales with the pace, so changing it never changes the ranking.
+    const paced = (s) => ({ ...s, days_to_sell: (s.days_to_sell * board.pace * 100) / pace });
+    if (!focused) return board.stocks.map(paced);
     const names = new Set(funds.map((f) => f.fund));
     return board.stocks.filter((s) => s.focused).map((s) => {
       const cells = Object.fromEntries(Object.entries(s.cells).filter(([fund]) => names.has(fund)));
       const count = (status) => Object.values(cells).filter((c) => c[1] === status).length;
-      return { ...s, ...s.focused, cells, joined: count("new"), left: count("sold") };
+      return { ...paced({ ...s, ...s.focused }), cells, joined: count("new"), left: count("sold") };
     }).sort((a, b) => a.place - b.place || b.value_usd - a.value_usd);
-  }, [board, focused, funds]);
+  }, [board, focused, funds, pace]);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? stocks.filter((s) => s.ticker?.toLowerCase().startsWith(q) || s.name.toLowerCase().includes(q)) : stocks;
@@ -81,6 +84,15 @@ function App() {
             <input type="checkbox" checked={focused} onChange={(e) => setFocused(e.target.checked)} />
             Hide funds that own a bit of everything
           </label>
+          {tab === "matrix" && (
+            <label className="check">
+              Funds can be
+              <select value={pace} onChange={(e) => setPace(Number(e.target.value))}>
+                {[5, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n}%</option>)}
+              </select>
+              of a day's trading
+            </label>
+          )}
         </div>
         {tab === "matrix" && <Matrix stocks={shown} total={stocks.length} funds={funds} open={setOpen} searching={!!search.trim()} />}
         {tab === "changes" && <Changes stocks={shown} previous={board.previous} open={setOpen} />}
@@ -88,16 +100,21 @@ function App() {
       </main>
       <footer className="wrap">
         <p>
-          <b>How the ranking works.</b> Each of the {whole(stocks.length)} stocks held by {board.min_funds} or more funds gets three scores
-          from 0 to 100: how many funds own it, how big a position it is for them, and how many joined or left since {day(board.previous)}.
-          The crowding score is their average. Counting the three equally is our choice, not a fact.
+          <b>How the ranking works.</b> Each of the {whole(stocks.length)} stocks held by {board.min_funds} or more funds gets four scores
+          from 0 to 100: how many funds own it, how big a position it is for them, how many days they would need to sell, and how many joined or left since {day(board.previous)}.
+          The crowding score is their average. Counting the four equally is our choice, not a fact.
         </p>
         <p>
-          <b>What isn't here yet.</b> Days to sell is left out until its trading volume data is replaced.
-          ETFs, warrants and preferred stock aren't ranked, and options are only shown inside a company's details.
+          <b>Days to sell</b> assumes the owners all sell at once, and that together they can be {pace}% of a normal day's trading.
+          That percentage is an assumption, and in a panic both volume and price would be different. Volume is the average of the
+          quarter's last 20 trading days, from Massive.
+        </p>
+        <p>
+          <b>What's left out.</b> ETFs, warrants and preferred stock aren't ranked, and options are only shown inside a company's details.
+          {board.left_out.length > 0 && ` No volume was found for ${board.left_out.length} stocks: ${board.left_out.slice(0, 6).join(", ")}${board.left_out.length > 6 ? " and others" : ""}.`}
         </p>
       </footer>
-      {open && <Details item={open} board={board} open={setOpen} close={() => setOpen(null)} />}
+      {open && <Details item={open} board={board} pace={pace} open={setOpen} close={() => setOpen(null)} />}
     </>
   );
 }

@@ -3,37 +3,42 @@
     python market.py                         the newest quarter in your database
     python market.py --quarter 2026-06-30    another quarter
 
-Where the numbers come from (all free, no account):
-  Tickers               SEC fails-to-deliver files. They list CUSIP and ticker side by side.
-  Volume on exchanges   SEC MIDAS "Metrics by Individual Security".
-  Volume off exchanges  FINRA daily files. This is trading at brokers and in dark pools.
+Where the numbers come from:
+  Tickers   SEC fails-to-deliver files. They list CUSIP and ticker side by side.
+  Volume    Massive (massive.com, free account): all US exchanges plus off-exchange trades.
+
+The free plan allows 5 requests a minute, so the first run takes about 7 minutes.
+You can stop it and run it again: finished parts are kept.
 """
 import argparse
 import csv
-import io
+import getpass
+import json
+import os
 import re
 import sys
 import tempfile
 import time
 import zipfile
-from datetime import date
+from collections import deque
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urljoin
 
 import duckdb
+import httpx
 
 from common import MARKET_DB, ROOT, open_db
 from download import fetch, friendly_errors, web_client
 
 FILES = ROOT / "data" / "market"
-MIDAS_PAGE = "https://www.sec.gov/data-research/sec-markets-data/marketstructuredata-security"
 FAILS_PAGE = "https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data"
-FINRA = "https://cdn.finra.org/equity/regsho/daily/CNMSshvol{day}.txt"
+MASSIVE = "https://api.massive.com"
 DAYS = 20  # trading days to average, counting back from the quarter end: about one month
 
 
 def key(symbol: str) -> str:
-    """BRK.B, BRK/B and BRKB are the same stock, written three ways by three sources."""
+    """BRK.B and BRKB are the same stock, written two ways by two sources."""
     return "" if re.search("[a-z]", symbol) else re.sub("[^A-Z0-9]", "", symbol)
 
 
@@ -41,42 +46,92 @@ def find_links(html: str, page: str, pattern: str) -> list[str]:
     return sorted({urljoin(page, link) for link in re.findall(rf'href="([^"]*{pattern})"', html, re.I)})
 
 
-def read_midas(path: Path, quarter: date) -> list[tuple]:
-    """(day, ticker, kind, shares) for the last 20 trading days up to the quarter end."""
-    with zipfile.ZipFile(path) as archive:
-        name = max((i for i in archive.infolist() if i.filename.lower().endswith(".csv")),
-                   key=lambda i: i.file_size, default=None)
-        if not name:
-            sys.exit(f"There is no CSV file in {path.name}.")
-        with archive.open(name) as raw:
-            lines = csv.reader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
-            header = next(lines)
-            needed = ["Date", "Ticker", "Security", "LitVol('000)", "HiddenVol('000)"]
-            if lost := set(needed) - set(header):
-                sys.exit(f"{path.name} has changed. Missing columns: {', '.join(sorted(lost))}")
-            d, t, s, lit, hidden = (header.index(name) for name in needed)
-            rows = []
-            for line in lines:
-                day = line[d][:8]
-                if day <= f"{quarter:%Y%m%d}":
-                    # "Hidden" trades hit orders nobody could see. They are real trades, so both count.
-                    shares = 1000 * (float(line[lit] or 0) + max(float(line[hidden] or 0), 0))
-                    rows.append((day, line[t], line[s].upper(), shares))
-    days = set(sorted({row[0] for row in rows})[-DAYS:])
-    return [row for row in rows if row[0] in days]
+class Massive:
+    """Asks Massive for data, slowly enough for the free plan. The key is never printed or saved."""
+
+    def __init__(self, api_key: str, web: httpx.Client, calls: int = 5, seconds: float = 61):
+        self.api_key, self.web, self.calls, self.seconds = api_key, web, calls, seconds
+        self.sent: deque[float] = deque()
+
+    def get(self, link: str, params: dict | None = None) -> dict:
+        if not link.startswith(MASSIVE + "/"):  # the key only ever goes to Massive
+            sys.exit("Massive pointed to an address that isn't its own, so the download was stopped.")
+        for _ in range(4):
+            if len(self.sent) == self.calls:
+                time.sleep(max(0, self.sent.popleft() + self.seconds - time.monotonic()))
+            self.sent.append(time.monotonic())
+            response = self.web.get(link, params=params, headers={"Authorization": f"Bearer {self.api_key}"})
+            if response.status_code == 429:
+                print("\nMassive asked us to slow down. Waiting one minute.")
+                time.sleep(self.seconds)
+                continue
+            if response.status_code == 401:
+                sys.exit("\nMassive didn't accept that key. Copy it again from your Massive dashboard.")
+            if response.status_code == 403:
+                sys.exit("\nYour Massive plan doesn't include this. The free plan goes back 2 years.")
+            response.raise_for_status()
+            return response.json()
+        sys.exit("\nMassive keeps asking us to slow down. Wait a few minutes, then run this again.")
+
+    def all_pages(self, path: str, params: dict) -> list[dict]:
+        answer = self.get(MASSIVE + path, params)
+        found = answer.get("results") or []
+        while answer.get("next_url"):
+            answer = self.get(answer["next_url"])
+            found += answer.get("results") or []
+            print(f"\r  {len(found):,} so far", end="", flush=True)
+        return found
 
 
-def read_finra(path: Path) -> list[tuple]:
-    rows = [line.split("|") for line in path.read_text(encoding="latin-1").splitlines()]
-    if not rows or rows[0][:2] != ["Date", "Symbol"] or "TotalVolume" not in rows[0]:
-        path.unlink()
-        sys.exit(f"{path.name} isn't a FINRA volume file. Run this again.")
-    total = rows[0].index("TotalVolume")
-    found = [(r[0], r[1], float(r[total])) for r in rows[1:] if len(r) == len(rows[0])]  # the last line is a count
-    if not found:
-        path.unlink()
-        sys.exit(f"{path.name} is empty. Run this again.")
-    return found
+def keep(name: str, ask) -> list:
+    """Use the saved copy if there is one. Otherwise ask, then save."""
+    path = FILES / f"{name}.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    answer = ask()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    part.write_text(json.dumps(answer))
+    part.replace(path)
+    return answer
+
+
+def get_volume(massive: Massive, quarter: date) -> list[tuple]:
+    """(day, ticker, shares, closing price) for the last 20 trading days up to the quarter end."""
+    rows, days, day = [], 0, quarter
+
+    def ask() -> list:
+        # Not adjusted for splits: filings show the share counts of that day, before any later split.
+        answer = massive.get(f"{MASSIVE}/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "false"})
+        return [[r["T"], r["v"], r["c"]] for r in answer.get("results") or []]
+
+    while days < DAYS:
+        if (quarter - day).days > 45:
+            sys.exit(f"\nMassive has too few trading days before {quarter}. The free plan goes back 2 years.")
+        if day.weekday() < 5:
+            found = keep(f"volume-{day}", ask)
+            if found:  # an empty day was a holiday
+                days += 1
+                rows += [(str(day), *row) for row in found]
+                print(f"\rVolume: {days} of {DAYS} trading days", end="", flush=True)
+        day -= timedelta(1)
+    print()
+    return rows
+
+
+def adjust_for_splits(rows: list[tuple], splits: list[list], quarter: date) -> list[tuple]:
+    """If a stock split during those 20 days, count the earlier days in new shares too."""
+    by_ticker: dict[str, list] = {}
+    for ticker, day, old, new in splits:
+        if day <= str(quarter):
+            by_ticker.setdefault(ticker, []).append((day, new / old))
+    result = []
+    for day, ticker, shares, close in rows:
+        for split_day, ratio in by_ticker.get(ticker, []):
+            if day < split_day:
+                shares, close = shares * ratio, close / ratio
+        result.append((day, ticker, shares, close))
+    return result
 
 
 def read_fails(path: Path) -> list[tuple]:
@@ -101,32 +156,28 @@ def insert(db, table: str, columns: str, rows: list[tuple], folder: Path) -> Non
                f"delim=',', quote='\"', escape='\"', nullstr='', columns={{{columns}}})", [str(path)])
 
 
-def save(quarter: date, midas: list[tuple], finra: list[tuple], fails: list[tuple], target: Path) -> None:
+def save(quarter: date, volume: list[tuple], types: list, fails: list[tuple], target: Path) -> None:
+    """volume: (day, ticker, shares, close). types: (ticker, type). fails: see read_fails."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    days = {row[0] for row in midas}
-    finra = [row for row in finra if row[0] in days]
     with tempfile.TemporaryDirectory() as folder, duckdb.connect(str(target)) as db:
         folder = Path(folder)
-        insert(db, "m", "'day':'VARCHAR','ticker':'VARCHAR','key':'VARCHAR','kind':'VARCHAR','shares':'DOUBLE'",
-               [(d, t, key(t), k, v) for d, t, k, v in midas if key(t)], folder)
-        insert(db, "f", "'day':'VARCHAR','key':'VARCHAR','shares':'DOUBLE'",
-               [(d, key(t), v) for d, t, v in finra if key(t)], folder)
+        insert(db, "v", "'day':'DATE','ticker':'VARCHAR','key':'VARCHAR','shares':'DOUBLE','close':'DOUBLE'",
+               [(d, t, key(t), n, c) for d, t, n, c in volume if key(t)], folder)
+        insert(db, "k", "'key':'VARCHAR','type':'VARCHAR'", [(key(t), k) for t, k in types if key(t) and k], folder)
         insert(db, "c", "'day':'VARCHAR','cusip':'VARCHAR','ticker':'VARCHAR','key':'VARCHAR','name':'VARCHAR','price':'DOUBLE'",
                [(d, c, t, key(t), n, p) for d, c, t, n, p in fails if key(t)], folder)
         db.execute("""
-            CREATE TABLE IF NOT EXISTS volume (quarter DATE, day DATE, key VARCHAR, ticker VARCHAR, kind VARCHAR,
-                                               exchange_shares DOUBLE, off_exchange_shares DOUBLE);
+            DROP TABLE IF EXISTS volume;  -- from the first version, which counted too little
+            CREATE TABLE IF NOT EXISTS daily_volume (quarter DATE, day DATE, key VARCHAR, ticker VARCHAR, shares DOUBLE, close DOUBLE);
+            CREATE TABLE IF NOT EXISTS types (quarter DATE, key VARCHAR, type VARCHAR);
             CREATE TABLE IF NOT EXISTS tickers (quarter DATE, cusip VARCHAR, ticker VARCHAR, key VARCHAR,
                                                 name VARCHAR, price DOUBLE, price_day DATE);
             BEGIN""")
-        db.execute("DELETE FROM volume WHERE quarter = ?", [quarter])
-        db.execute("DELETE FROM tickers WHERE quarter = ?", [quarter])
-        db.execute("""
-            INSERT INTO volume
-            SELECT ?::DATE, strptime(m.day, '%Y%m%d')::DATE, m.key, m.ticker, m.kind, m.shares, f.shares
-            FROM (SELECT day, key, arg_max(ticker, shares) AS ticker, arg_max(kind, shares) AS kind,
-                         max(shares) AS shares FROM m GROUP BY day, key) m
-            LEFT JOIN (SELECT day, key, max(shares) AS shares FROM f GROUP BY day, key) f USING (day, key)""", [quarter])
+        for table in ("daily_volume", "types", "tickers"):
+            db.execute(f"DELETE FROM {table} WHERE quarter = ?", [quarter])
+        db.execute("""INSERT INTO daily_volume SELECT ?::DATE, day, key, arg_max(ticker, shares), max(shares), arg_max(close, shares)
+                      FROM v GROUP BY day, key""", [quarter])
+        db.execute("INSERT INTO types SELECT ?::DATE, key, min(type) FROM k GROUP BY key", [quarter])
         db.execute("""
             INSERT INTO tickers
             SELECT ?::DATE, cusip, arg_max(ticker, day), arg_max(key, day), arg_max(name, day),
@@ -136,47 +187,55 @@ def save(quarter: date, midas: list[tuple], finra: list[tuple], fails: list[tupl
         db.execute("COMMIT")
 
 
+def ask_for_key() -> str:
+    found = os.getenv("MASSIVE_API_KEY", "").strip()
+    if not found:
+        print("Paste your Massive API key, then press Enter. It stays hidden as you paste, and it isn't saved.")
+        found = getpass.getpass("Key: ").strip()
+    if not found:
+        sys.exit("No key was entered. You can find yours in your Massive dashboard.")
+    return found
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quarter", type=date.fromisoformat, help="quarter end, like 2026-09-30")
+    wanted = parser.parse_args().quarter
     with open_db() as db:
         periods = [row[0] for row in db.execute("SELECT DISTINCT period FROM holdings ORDER BY 1 DESC").fetchall()]
-    quarter = parser.parse_args().quarter or periods[0]
+    quarter = wanted or periods[0]
     if quarter not in periods:
         sys.exit(f"Pick a quarter you have loaded: {', '.join(map(str, periods))}")
-
-    number = (quarter.month + 2) // 3
     months = [f"{quarter.year}{month:02d}" for month in range(quarter.month - 2, quarter.month + 1)]
-    with web_client() as web, friendly_errors():
-        pages = {}
-        for page in (MIDAS_PAGE, FAILS_PAGE):
-            response = web.get(page)
-            response.raise_for_status()
-            pages[page] = response.text
-        midas_links = find_links(pages[MIDAS_PAGE], MIDAS_PAGE, rf"individual_security_{quarter.year}_q{number}\d*\.zip")
-        if not midas_links:
-            sys.exit(f"The SEC hasn't published volume for the quarter ending {quarter} yet.\n  {MIDAS_PAGE}")
-        fails_links = [link for month in months
-                       for link in find_links(pages[FAILS_PAGE], FAILS_PAGE, rf"cnsfails{month}[ab][^\"/]*\.zip")]
-        if not fails_links:
-            sys.exit(f"No ticker files found for that quarter.\n  {FAILS_PAGE}")
 
-        midas_path = FILES / midas_links[0].rsplit("/", 1)[1]
-        fetch(web, midas_links[0], midas_path)
+    with web_client() as web, friendly_errors():
+        page = web.get(FAILS_PAGE)
+        page.raise_for_status()
+        links = [link for month in months for link in find_links(page.text, FAILS_PAGE, rf"cnsfails{month}[ab][^\"/]*\.zip")]
+        if not links:
+            sys.exit(f"No ticker files found for that quarter.\n  {FAILS_PAGE}")
         fails = []
-        for link in fails_links:
+        for link in links:
             path = FILES / link.rsplit("/", 1)[1]
             fetch(web, link, path)
             fails += read_fails(path)
-        midas = read_midas(midas_path, quarter)
-        finra = []
-        for day in sorted({row[0] for row in midas}):
-            path = FILES / f"CNMSshvol{day}.txt"
-            if not path.exists():
-                time.sleep(0.3)  # no need to hurry
-            fetch(web, FINRA.format(day=day), path)
-            finra += read_finra(path)
-    save(quarter, midas, finra, fails, MARKET_DB)
+
+    api_key = ask_for_key()
+    print("The free plan allows 5 requests a minute, so this takes about 7 minutes. It will pause now and then.")
+    # A separate connection, because Massive has no need for your email.
+    with httpx.Client(timeout=60) as web, friendly_errors():
+        massive = Massive(api_key, web)
+        volume = get_volume(massive, quarter)
+        first = min(row[0] for row in volume)
+        print("Splits")
+        splits = keep(f"splits-{first}-{quarter}", lambda: [
+            [r["ticker"], r["execution_date"], r["split_from"], r["split_to"]] for r in massive.all_pages(
+                "/stocks/v1/splits", {"execution_date.gte": first, "execution_date.lte": str(quarter), "limit": 5000})])
+        print("Types: company, ETF, warrant and so on")
+        types = keep(f"types-{quarter}", lambda: [[r["ticker"], r.get("type")] for r in massive.all_pages(
+            "/v3/reference/tickers", {"market": "stocks", "date": str(quarter), "limit": 1000})])
+        print()
+    save(quarter, adjust_for_splits(volume, splits, quarter), types, fails, MARKET_DB)
     print(f"Saved volume and tickers for {quarter}. Next: python check_crowding.py")
 
 

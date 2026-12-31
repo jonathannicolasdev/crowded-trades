@@ -17,7 +17,7 @@ def client(tmp_path, monkeypatch):
     db = two.make(tmp_path, monkeypatch,
                   now={1: [(A, "COM", 600, 60), (B, "COM", 400, 40)], 2: [(A, "COM", 200, 20)], 3: [(A, "COM", 100, 10)]},
                   before={1: [(A, "COM", 300, 30)], 3: [(B, "COM", 300, 30)]},
-                  volume=[("AAA", "Stock", 30, 20)], tickers=[(A, "AAA", 10), (B, "BBB", 10)])
+                  volume=[("AAA", "CS", 50), ("BBB", "CS", 40)], tickers=[(A, "AAA", 10), (B, "BBB", 10)])
     monkeypatch.setattr(web, "open_all", lambda: db)
     monkeypatch.setattr(web, "MIN_FUNDS", 1)
     with TestClient(web.app) as client:
@@ -28,8 +28,8 @@ def test_board(client):
     board = client.get("/api/board").json()
     stocks = {s["ticker"]: s for s in board["stocks"]}
     assert (board["quarter"], board["previous"], len(board["funds"])) == ("2026-09-30", "2026-06-30", 3)
-    assert "days_to_sell" not in stocks["AAA"]
-    assert stocks["BBB"]["place"] == 2  # ranked, although it has no volume
+    assert stocks["AAA"]["days_to_sell"] == pytest.approx(90 / (50 * 0.2)) and stocks["AAA"]["adv"] == 50
+    assert (stocks["AAA"]["place"], stocks["BBB"]["place"], board["pace"], board["left_out"]) == (1, 2, 0.2, [])
     assert stocks["AAA"]["cells"]["Fund 1"] == [0.6, "held"]
     assert stocks["AAA"]["cells"]["Fund 2"] == [1, "unknown"]  # no earlier report, so not "new"
     assert stocks["AAA"]["cells"]["Fund 3"] == [1, "new"]

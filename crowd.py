@@ -11,12 +11,10 @@ from datetime import date
 
 from common import NOTICE, open_all, print_table
 
-VOLUME_NOTE = """- Daily volume is SEC exchange volume plus FINRA off-exchange volume, averaged over the last
-  20 trading days of the quarter. THIS IS TOO LOW, by a different amount for each stock: only
-  about half of the real volume for Mastercard. It is also missing for foreign companies and
-  REITs. So days to sell is too high, and the order of this ranking is not reliable yet.
+VOLUME_NOTE = """- Daily volume comes from Massive: US exchanges plus off-exchange trades, averaged over the
+  last 20 trading days of the quarter.
 - "Days to sell" assumes these funds sell together, at {pace:g}% of a normal day's trading.
-  In a panic, volume and prices would both be different."""
+  That is an assumption. In a panic, volume and prices would both be different."""
 
 
 def percent(value, digits=1, sign=False) -> str:
@@ -25,7 +23,7 @@ def percent(value, digits=1, sign=False) -> str:
 
 def quarters(db, wanted: date | None, as_of: date) -> tuple[date, date | None]:
     """The quarter to rank, and the one before it if that is loaded."""
-    ready = [r[0] for r in db.execute("""SELECT DISTINCT quarter FROM market.volume
+    ready = [r[0] for r in db.execute("""SELECT DISTINCT quarter FROM market.daily_volume
         WHERE quarter IN (SELECT period FROM holdings_as_of(?)) ORDER BY 1 DESC""", [as_of]).fetchall()]
     if not ready or (wanted and wanted not in ready):
         sys.exit("Ready to rank: " + (", ".join(map(str, ready)) or "nothing") +
@@ -62,7 +60,7 @@ HOW TO READ IT
 - Funds: how many of your funds own it. Change: compared with one quarter earlier.
 - Focused: the same ranking without the multi-manager and quant funds, which own a bit of everything.
 - Weight: how big the position is for the average fund that owns it.
-- Days: days to sell. TOO HIGH for now, see the end. Shares: change in shares held.
+- Days: days to sell. Shares: change in shares held.
 - Score: the average of four scores from 0 to 1, for funds, change, weight and days to sell.
 - split?: the company probably split its shares, so the change in shares means nothing.""")
     if not before:
@@ -73,12 +71,12 @@ HOW TO READ IT
 
 
 def show_stock(db, quarter, before, args) -> None:
-    found = db.execute("""SELECT cusip, ticker, issuer, type, adv, exchange_adv, off_exchange_adv
+    found = db.execute("""SELECT cusip, ticker, issuer, type, adv
         FROM securities(?, ?) WHERE regexp_replace(ticker, '[^A-Z0-9]', '', 'g') = regexp_replace(upper(?), '[^A-Z0-9]', '', 'g')
         OR cusip = upper(?)""", [quarter, args.as_of, args.stock, args.stock]).fetchall()
     if not found:
         sys.exit(f"None of your funds reported shares of {args.stock} on {quarter}. Use a ticker, like KVUE, or a CUSIP.")
-    for cusip, ticker, issuer, kind, adv, exchange, off in found:
+    for cusip, ticker, issuer, kind, adv in found:
         print(f"{ticker or cusip}: {issuer} ({kind.lower()}, CUSIP {cusip}) on {quarter}\n")
         rows = db.execute("""SELECT fund, style, shares, value_usd, weight, shares / (? * ?), shares_before,
                 CASE WHEN shares IS NULL THEN 'sold' WHEN NOT comparable THEN 'no earlier report'
@@ -91,7 +89,7 @@ def show_stock(db, quarter, before, args) -> None:
                      for f, s, n, v, w, d, b, note, c, filed in rows])
         total = sum(r[2] or 0 for r in rows)
         if adv:
-            print(f"\nAverage day: {exchange:,.0f} shares on exchanges + {off:,.0f} off exchanges = {adv:,.0f}")
+            print(f"\nAverage day: {adv:,.0f} shares traded")
             print(f"Days to sell: {total:,} shares / ({adv:,.0f} x {args.pace:g}%) = {total / (adv * args.pace / 100):,.1f}")
         else:
             print("\nThere is no volume data for this one, so days to sell can't be worked out.")

@@ -45,6 +45,8 @@ def open_all() -> duckdb.DuckDBPyConnection:
     if not MARKET_DB.exists():
         sys.exit("There is no market data yet. Run: python market.py")
     db.execute(f"ATTACH '{str(MARKET_DB).replace(chr(39), chr(39) * 2)}' AS market (READ_ONLY)")
+    if not db.execute("SELECT 1 FROM duckdb_tables() WHERE database_name = 'market' AND table_name = 'daily_volume'").fetchone():
+        sys.exit("The volume source has changed. Run this again: python market.py")
     db.execute((ROOT / "crowding.sql").read_text())
     return db
 

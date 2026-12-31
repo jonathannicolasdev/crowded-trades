@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { STYLE_NAMES, day, filingUrl, money, percent, signed, signedPercent, whole } from "./format.js";
+import { STYLE_NAMES, day, days, filingUrl, money, percent, signed, signedPercent, whole } from "./format.js";
 
 const CHANGE = { new: "Bought in", sold: "Sold out", unknown: "No earlier report" };
 const ROLE = { original: "Full report", restatement: "Corrected full report", "new holdings": "Added positions", unknown: "Amendment, type missing" };
@@ -10,23 +10,25 @@ function Source({ cik, accessions }) {
   ));
 }
 
-function Stock({ stock, info, open }) {
+function Stock({ stock, info, open, pace }) {
   const now = info.owners.filter((o) => o.shares);
   const gone = info.owners.filter((o) => !o.shares && o.comparable);
+  const alone = (shares) => shares / ((stock.adv * pace) / 100);
   return (
     <>
       <p className="facts">
-        <span><b>{stock.funds}</b> funds own it</span><span><b>{signed(stock.funds_change)}</b> since last quarter</span>
+        <span><b>{days(alone(stock.shares))}</b> days for all to sell</span><span><b>{stock.funds}</b> funds own it</span><span><b>{signed(stock.funds_change)}</b> since last quarter</span>
         <span><b>{money(stock.value_usd)}</b> held</span><span><b>{Math.round(stock.score * 100)}</b> crowding score</span>
       </p>
       {stock.maybe_split && <p className="hint">The company probably split its shares, so changes in share counts mean nothing here.</p>}
+      <p className="hint">{whole(stock.shares)} shares ÷ ({whole(Math.round(stock.adv))} traded on an average day × {pace}%) = {days(alone(stock.shares))} days</p>
       <h3>Who owns it</h3>
       <div className="scroll"><table className="plain">
-        <thead><tr><th scope="col">Fund</th><th scope="col" className="number">Size in fund</th><th scope="col" className="number">Value</th><th scope="col" className="number">Shares</th><th scope="col" className="number">Change</th><th scope="col">Filed</th><th scope="col">Source</th></tr></thead>
+        <thead><tr><th scope="col">Fund</th><th scope="col" className="number">Size in fund</th><th scope="col" className="number">Value</th><th scope="col" className="number">Shares</th><th scope="col" className="number">Days alone</th><th scope="col" className="number">Change</th><th scope="col">Filed</th><th scope="col">Source</th></tr></thead>
         <tbody>{now.map((o) => (
           <tr key={o.fund}>
             <th scope="row"><button onClick={() => open({ fund: o.fund })}>{o.fund}</button></th>
-            <td className="number">{percent(o.weight, o.weight < 0.001 ? 2 : 1)}</td><td className="number">{money(o.value_usd)}</td><td className="number">{whole(o.shares)}</td>
+            <td className="number">{percent(o.weight, o.weight < 0.001 ? 2 : 1)}</td><td className="number">{money(o.value_usd)}</td><td className="number">{whole(o.shares)}</td><td className="number">{days(alone(o.shares))}</td>
             <td className="number">{CHANGE[o.status] ?? signedPercent(o.shares / o.shares_before - 1)}</td>
             <td>{day(o.last_filed)}</td><td><Source cik={o.cik} accessions={o.accessions} /></td>
           </tr>
@@ -78,7 +80,7 @@ function Fund({ fund, info, open, ranked }) {
   );
 }
 
-export default function Details({ item, board, open, close }) {
+export default function Details({ item, board, pace, open, close }) {
   const dialog = useRef(null);
   const [info, setInfo] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -103,7 +105,7 @@ export default function Details({ item, board, open, close }) {
         <p className="sub">{stock ? `${stock.name} · CUSIP ${stock.cusip}` : STYLE_NAMES[fund.style] ?? fund.style} · held on {day(board.quarter)}</p>
         {failed && <p role="alert">The details didn't load. Check that python app.py is still running.</p>}
         {!info && !failed && <p>Loading…</p>}
-        {info && (stock && info.owners ? <Stock stock={stock} info={info} open={open} /> : fund && info.holdings ? <Fund fund={fund} info={info} open={open} ranked={ranked} /> : null)}
+        {info && (stock && info.owners ? <Stock stock={stock} info={info} open={open} pace={pace} /> : fund && info.holdings ? <Fund fund={fund} info={info} open={open} ranked={ranked} /> : null)}
         <p className="hint">Short positions are missing from these filings.</p>
       </div>
     </dialog>

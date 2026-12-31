@@ -28,15 +28,11 @@ def rows(db, sql: str, values: list) -> list[dict]:
     return [dict(zip(names, row)) for row in result.fetchall()]
 
 
-# Days to sell is left out on purpose: its volume data is being replaced (see README).
-# So the score here uses three measures, and stocks without volume data are ranked too.
+PACE = 0.2  # how much of a day's trading the funds can be. The page can change it
 RANKING = """
-    SELECT cusip, ticker, issuer AS name, funds, funds_change, avg_weight, value_usd, shares,
-           shares_change, maybe_split, last_filed, score, rank() OVER (ORDER BY score DESC) AS place
-    FROM (SELECT *, (percent_rank() OVER (ORDER BY funds) + percent_rank() OVER (ORDER BY avg_weight)
-                   + percent_rank() OVER (ORDER BY coalesce(funds_change, 0))) / 3 AS score
-          FROM (SELECT * EXCLUDE (score, place) FROM crowding(?, ?, ?, ?, 0.2, ?)))
-    ORDER BY place, value_usd DESC, cusip"""
+    SELECT cusip, ticker, issuer AS name, funds, funds_change, avg_weight, value_usd, shares, adv,
+           shares_change, maybe_split, last_filed, days_to_sell, score, place
+    FROM crowding(?, ?, ?, ?, ?, ?) WHERE place IS NOT NULL ORDER BY place, value_usd DESC, cusip"""
 
 
 def load() -> dict:
@@ -44,8 +40,8 @@ def load() -> dict:
     quarter, before = quarters(db, None, TODAY)
     inputs = [quarter, before or date.min, TODAY]
 
-    stocks = rows(db, RANKING, [*inputs, False, MIN_FUNDS])
-    focused = {row["cusip"]: row for row in rows(db, RANKING, [*inputs, True, MIN_FUNDS])}
+    stocks = rows(db, RANKING, [*inputs, False, PACE, MIN_FUNDS])
+    focused = {row["cusip"]: row for row in rows(db, RANKING, [*inputs, True, PACE, MIN_FUNDS])}
     owners: dict[str, list] = {}
     for row in rows(db, """SELECT p.*, h.accessions FROM positions_in(?, ?, ?, false) p
             LEFT JOIN holdings_as_of(?) h ON h.fund = p.fund AND h.cusip = p.cusip AND h.kind = 'SHARES' AND h.period = ?
@@ -61,7 +57,10 @@ def load() -> dict:
         stock["left"] = sum(o["status"] == "sold" and o["comparable"] for o in mine)
         other = focused.get(stock["cusip"])
         stock["focused"] = other and {key: other[key] for key in
-                                      ("place", "score", "funds", "funds_change", "avg_weight", "value_usd", "shares_change", "maybe_split")}
+                                      ("place", "score", "funds", "funds_change", "avg_weight", "value_usd", "shares", "days_to_sell", "shares_change", "maybe_split")}
+
+    left_out = [row["name"] for row in rows(db, """SELECT coalesce(ticker, issuer) AS name FROM crowding(?, ?, ?, ?, ?, ?)
+        WHERE place IS NULL ORDER BY value_usd DESC""", [*inputs, False, PACE, MIN_FUNDS])]
 
     options: dict[str, list] = {}
     for row in rows(db, """SELECT cusip, fund, kind, amount, value_usd, last_filed FROM holdings_as_of(?)
@@ -95,7 +94,7 @@ def load() -> dict:
         fund["in_top50"] = sum(o["weight"] or 0 for c in top for o in owners.get(c, []) if o["fund"] == fund["fund"])
     db.close()
     return {
-        "board": {"quarter": quarter, "previous": before, "min_funds": MIN_FUNDS, "funds": funds, "stocks": stocks},
+        "board": {"quarter": quarter, "previous": before, "min_funds": MIN_FUNDS, "pace": PACE, "left_out": left_out, "funds": funds, "stocks": stocks},
         "owners": owners, "options": options, "holdings": holdings, "filings": filings,
         "stocks": {stock["cusip"]: stock for stock in stocks}, "funds": {fund["fund"]: fund for fund in funds},
     }

@@ -9,7 +9,15 @@ CREATE OR REPLACE TEMP MACRO type_from_text(title, issuer) AS CASE
     WHEN regexp_matches(upper(title) || ' ' || upper(issuer), '\b(ETF|ETN|ISHARES|SPDR|PROSHARES|EXCHANGE.TRADED)\b') THEN 'ETF'
     ELSE 'STOCK' END;
 
--- One type per CUSIP: what most funds' rows say, unless the SEC's volume file says it is an ETF.
+-- Massive's own type codes, in our words. Units are left to the filing's text, because the code
+-- covers both partnerships and packages of shares and warrants.
+CREATE OR REPLACE TEMP MACRO type_from_code(code) AS CASE
+    WHEN code IN ('CS', 'ADRC', 'ADRP', 'NYRS', 'GDR', 'OS') THEN 'STOCK'
+    WHEN code IN ('ETF', 'ETN', 'ETV', 'ETS', 'FUND', 'BASKET') THEN 'ETF'
+    WHEN code IN ('WARRANT', 'RIGHT', 'ADRW', 'ADRR') THEN 'WARRANT'
+    WHEN code IN ('PFD', 'SP', 'BOND') THEN 'PREFERRED' END;
+
+-- One line per CUSIP: its ticker, type and average daily volume.
 CREATE OR REPLACE TEMP MACRO securities(q, as_of) AS TABLE
 WITH votes AS (
     SELECT cusip, type_from_text(title, issuer) AS type, count(*) AS n, max(issuer) AS issuer
@@ -19,18 +27,20 @@ winner AS (
     SELECT cusip, arg_max(type, n + CASE WHEN type = 'STOCK' THEN 0 ELSE 0.5 END) AS type, arg_max(issuer, n) AS issuer
     FROM votes GROUP BY cusip
 ),
--- Shares traded on an average day: on exchanges plus off exchanges.
+calendar AS (SELECT DISTINCT day FROM market.daily_volume WHERE quarter = q),
+-- A day without any trades counts as zero, unless the stock wasn't listed yet.
 daily AS (
-    SELECT key, any_value(kind) AS kind, count(*) AS days,
-           avg(exchange_shares) AS exchange_adv, avg(coalesce(off_exchange_shares, 0)) AS off_exchange_adv
-    FROM market.volume WHERE quarter = q GROUP BY key
+    SELECT key, sum(shares) AS total, (SELECT count(*) FROM calendar WHERE day >= min(v.day)) AS days,
+           arg_max(close, day) AS close, max(day) AS close_day
+    FROM market.daily_volume v WHERE quarter = q GROUP BY key
 )
-SELECT w.cusip, w.issuer, t.ticker, t.price, t.price_day, d.days, d.exchange_adv, d.off_exchange_adv,
-       CASE WHEN d.days >= 10 THEN nullif(d.exchange_adv + d.off_exchange_adv, 0) END AS adv,
-       CASE WHEN w.type = 'STOCK' AND d.kind LIKE 'ET%' THEN 'ETF' ELSE w.type END AS type
+SELECT w.cusip, w.issuer, t.ticker, d.close AS price, d.close_day AS price_day, d.days,
+       CASE WHEN d.days >= 10 THEN nullif(d.total / d.days, 0) END AS adv,
+       coalesce(type_from_code(k.type), w.type) AS type
 FROM winner w
 LEFT JOIN market.tickers t ON t.cusip = w.cusip AND t.quarter = q
-LEFT JOIN daily d ON d.key = t.key;
+LEFT JOIN daily d ON d.key = t.key
+LEFT JOIN market.types k ON k.key = t.key AND k.quarter = q;
 
 -- Each fund's position in each stock, now and one quarter earlier.
 --   weight = the position as a share of everything the fund reported as shares

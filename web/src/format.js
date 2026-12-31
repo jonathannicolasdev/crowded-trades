@@ -2,6 +2,7 @@ export const percent = (v, digits = 1) => (v == null ? "–" : `${(v * 100).toFi
 export const signedPercent = (v) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Math.round(v * 100).toLocaleString()}%`);
 export const signed = (n) => (n == null ? "–" : n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 export const whole = (n) => (n == null ? "–" : n.toLocaleString("en-US"));
+export const days = (n) => (n == null ? "–" : n < 0.1 ? "<0.1" : n < 100 ? n.toFixed(1) : whole(Math.round(n)));
 export const money = (v) => {
   if (v == null) return "–";
   if (v >= 1e9) return `$${(v / 1e9).toFixed(v >= 1e11 ? 0 : 1)}B`;

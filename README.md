@@ -2,7 +2,7 @@
 
 Which stocks do the same hedge funds own, and how long would it take them all to get out?
 
-This project reads the SEC's free 13F filings, ranks stocks by how **crowded** they are, and shows the filing behind each number. It runs on your own computer, with no accounts or API keys.
+This project reads the SEC's free 13F filings, ranks stocks by how **crowded** they are, and shows the filing behind each number. It runs on your own computer. You need one free account, for trading volume.
 
 > **For learning, not trading signals.** 13F filings leave out short positions and are public up to 45 days after the quarter ends.
 
@@ -11,7 +11,7 @@ This project reads the SEC's free 13F filings, ranks stocks by how **crowded** t
 | Stage | What it does | Status |
 |---|---|---|
 | 1 | Load filings from 30 hedge funds, with amendments and options handled correctly | ✅ Built |
-| 2 | Rank stocks by crowding, and explore the result in a web app | 🔧 Works, but the volume source is being replaced |
+| 2 | Rank stocks by crowding, and explore the result in a web app | ✅ Built |
 | 3 | Exit game: when does holding stop being the best choice? | Planned |
 | 4 | Explain why funds own a stock, using AI that cites its sources | Planned |
 | 5 | Test on the past: did crowded stocks fall more? | Planned |
@@ -22,7 +22,7 @@ This project reads the SEC's free 13F filings, ranks stocks by how **crowded** t
 flowchart LR
     A["SEC 13F filings<br/>who owns what"] --> D[("DuckDB")]
     B["SEC ticker files<br/>CUSIP to ticker"] --> D
-    C["SEC and FINRA volume<br/>how much trades each day"] --> D
+    C["Massive volume<br/>how much trades each day"] --> D
     D --> E["Checks"]
     D --> F["Crowding ranking"]
     style D fill:#1746c7,color:#fff,stroke:#1746c7
@@ -62,7 +62,7 @@ python build.py
 python check.py
 ```
 
-**Stage 2:** get tickers and trading volume, check them, then see the ranking.
+**Stage 2:** get tickers and trading volume, check them, then see the ranking. This needs a free [Massive](https://massive.com) account. `market.py` asks for your key, keeps it hidden and doesn't save it. The free plan is slow, so the first run takes about 7 minutes.
 
 ```bash
 python market.py
@@ -78,7 +78,7 @@ python app.py
 
 It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it.
 
-- **Who owns what:** every crowded stock against every fund. Darker means a bigger share of that fund.
+- **Who owns what:** every crowded stock against every fund, with its days to sell. Darker means a bigger share of that fund.
 - **What changed:** where funds bought in or sold out since last quarter.
 - **The funds:** how much of each fund sits in the most crowded stocks.
 
@@ -135,15 +135,16 @@ Each measure becomes a score from 0 to 1 by comparing the stock with the others.
 | Data | Source |
 |---|---|
 | Holdings | [SEC Form 13F data sets](https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets) |
-| Volume on exchanges | [SEC market structure data](https://www.sec.gov/data-research/sec-markets-data/marketstructuredata-security) |
-| Volume off exchanges | [FINRA daily files](https://www.finra.org/finra-data/browse-catalog/short-sale-volume) |
+| Trading volume, splits and security types | [Massive](https://massive.com/docs), free account |
 | CUSIP to ticker | [SEC fails-to-deliver files](https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data), used only as a dictionary |
 
-### Known problem: trading volume
+### Trading volume
 
-**Days to sell is not reliable yet.** The two volume sources above miss the opening and closing auctions, and the share they miss differs from stock to stock. They add up to 88% of published volume for Apple on October 1, 2019, but only about half for Mastercard in September 2026. Foreign companies and REITs are missing completely.
+13F filings have no trading volume. Massive's covers US exchanges plus off-exchange trades, and the code averages the last 20 trading days of the quarter. If a stock split during those days, the earlier days are counted in new shares.
 
-So days to sell is too high, and the ranking from `crowd.py` can be in the wrong order. The web app leaves days to sell out and ranks on the other three measures. Replacing the volume source is next.
+**A lesson from version one.** It added up two free government sources instead. They looked fine for Apple (88% of published volume), but found only about half for Mastercard and nothing for foreign companies or property trusts. `check_crowding.py` now compares five very different stocks with published figures.
+
+Massive's free plan is for personal use. The data it sends stays in `data/`, which Git ignores, so please don't publish it.
 
 ## ⚠️ Good to know
 
