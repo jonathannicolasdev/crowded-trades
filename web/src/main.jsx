@@ -3,13 +3,14 @@ import { createRoot } from "react-dom/client";
 import Summary from "./Summary.jsx";
 import Matrix from "./Matrix.jsx";
 import Pace from "./Pace.jsx";
+import Game from "./Game.jsx";
 import Changes from "./Changes.jsx";
 import Funds from "./Funds.jsx";
 import Details from "./Details.jsx";
 import { BROAD, STYLES, day, niceName, whole } from "./format.js";
 import "./style.css";
 
-const TABS = { summary: "Summary", matrix: "Who owns what", changes: "What changed", funds: "The funds" };
+const TABS = { summary: "Summary", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game" };
 
 function App() {
   const [board, setBoard] = useState(null);
@@ -102,6 +103,7 @@ function App() {
         )}
         {tab === "matrix" && <Matrix stocks={shown} total={stocks.length} funds={funds} open={setOpen} searching={!!search.trim()} />}
         {tab === "changes" && <Changes stocks={shown} previous={board.previous} open={setOpen} />}
+        {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} />}
         {tab === "funds" && <Funds funds={funds} open={setOpen} />}
       </main>
       <footer className="wrap">

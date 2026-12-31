@@ -28,6 +28,14 @@ winner AS (
     FROM votes GROUP BY cusip
 ),
 calendar AS (SELECT DISTINCT day FROM market.daily_volume WHERE quarter = q),
+-- How much the price moves on a normal day. The middle value is used, so one day of big news doesn't decide it.
+-- (1.4826 turns the middle move into what statistics calls a standard deviation.)
+moves AS (
+    SELECT key, CASE WHEN count(*) >= 10 THEN nullif(1.4826 * median(abs(change)), 0) END AS daily_move
+    FROM (SELECT key, ln(close / lag(close) OVER (PARTITION BY key ORDER BY day)) AS change
+          FROM market.daily_volume WHERE quarter = q AND close > 0)
+    WHERE change IS NOT NULL GROUP BY key
+),
 -- A day without any trades counts as zero, unless the stock wasn't listed yet.
 daily AS (
     SELECT key, sum(shares) AS total, (SELECT count(*) FROM calendar WHERE day >= min(v.day)) AS days,
@@ -35,11 +43,12 @@ daily AS (
     FROM market.daily_volume v WHERE quarter = q GROUP BY key
 )
 SELECT w.cusip, w.issuer, t.ticker, d.close AS price, d.close_day AS price_day, d.days,
-       CASE WHEN d.days >= 10 THEN nullif(d.total / d.days, 0) END AS adv,
+       CASE WHEN d.days >= 10 THEN nullif(d.total / d.days, 0) END AS adv, m.daily_move,
        coalesce(type_from_code(k.type), w.type) AS type
 FROM winner w
 LEFT JOIN market.tickers t ON t.cusip = w.cusip AND t.quarter = q
 LEFT JOIN daily d ON d.key = t.key
+LEFT JOIN moves m ON m.key = t.key
 LEFT JOIN market.types k ON k.key = t.key AND k.quarter = q;
 
 -- Each fund's position in each stock, now and one quarter earlier.
@@ -79,7 +88,7 @@ WITH stocks AS (
     FROM positions_in(q, previous, as_of, focused) GROUP BY cusip
 ),
 measured AS (
-    SELECT s.* EXCLUDE (typical_growth, price_growth), x.issuer, x.ticker, x.type, x.adv,
+    SELECT s.* EXCLUDE (typical_growth, price_growth), x.issuer, x.ticker, x.type, x.adv, x.daily_move,
         s.shares / (x.adv * pace) AS days_to_sell,
         coalesce((typical_growth >= 1.45 OR typical_growth <= 0.7)
                  AND typical_growth * price_growth BETWEEN 0.7 AND 1.4, false) AS maybe_split

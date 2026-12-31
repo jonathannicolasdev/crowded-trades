@@ -23,7 +23,7 @@ This project reads the SEC's free 13F filings, ranks stocks by how crowded they 
 |---|---|---|
 | 1 | Load filings from 30 hedge funds, with amendments and options handled correctly | ✅ Built |
 | 2 | Rank stocks by crowding, and explore the result in a web app | ✅ Built |
-| 3 | Exit game: when does holding stop being the best choice? | Planned |
+| 3 | Exit game: when does holding stop being the best choice? | ✅ Built |
 | 4 | Explain why funds own a stock, using AI that cites its sources | Planned |
 | 5 | Test on the past: did crowded stocks fall more? | Planned |
 
@@ -36,7 +36,9 @@ flowchart LR
     C["Massive volume<br/>how much trades each day"] --> D
     D --> E["Checks"]
     D --> F["Crowding ranking"]
+    F --> H["Exit game"]
     F --> G["Web app"]
+    H --> G
     style D fill:#1746c7,color:#fff,stroke:#1746c7
     style F fill:#c2185b,color:#fff,stroke:#c2185b
 ```
@@ -116,6 +118,8 @@ python app.py
 
 **The funds** shows how much of each fund sits in the most crowded stocks.
 
+**Exit game** lets you ask what happens if some funds start selling. It is explained [below](#-the-exit-game).
+
 You can change how fast the funds sell, or hide the five that own a bit of everything. Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
 
 The page is built with React. The finished build is included, so you don't need Node to run it. To change it, install [Node](https://nodejs.org/), then:
@@ -167,6 +171,47 @@ Only company stocks held by 3 or more funds are ranked. ETFs, warrants, preferre
 | Change | Funds owning it now, minus one quarter earlier. Only funds with both reports count |
 
 Each measure becomes a score by comparing the stock with all the others. The crowding score is the average of the four, shown from 0 to 100 in the app and from 0 to 1 in the Terminal. **The equal weights and the 20% are assumptions, not facts.**
+
+## 🎲 The exit game
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/game-dark.png">
+  <img src="docs/game-light.png" alt="The Exit game page: a chart where holding falls below selling, a choice of who sells first, and who follows">
+</picture>
+
+Each fund has two choices, a simple version of a bank run:
+
+- **Sell now:** it loses the cost of selling.
+- **Hold:** it gets the gain it expects, minus the price drop caused by the funds that sell.
+
+A fund sells only when that is truly better. When one fund sells, the price drops a little, which can push the next one to sell, and so on.
+
+**How far does the price drop?** The code uses the *square-root law* from market research:
+
+> drop = strength × normal daily move × √(shares sold ÷ shares traded on a normal day)
+
+**An example:** a stock normally moves 2% a day, and funds sell 4 normal days' worth of trading. The drop is 2% × √4 = 4%. A fund that expects to gain 3% and pays 0.5% to sell would hold up to a 3.5% drop, so it leaves.
+
+| You can change | Starts at |
+|---|---|
+| Gain a fund expects by holding | 3% |
+| Cost of selling now | 0.5% |
+| How hard selling pushes the price | 1, about what research finds |
+| How much funds disagree on the gain | ±50% |
+
+**These four are guesses, not facts.** The owners, their positions, the trading volume and the normal daily move are real. Funds with more of their money in a stock are assumed to expect more from it, so they leave last.
+
+**What it can't tell you:** it isn't a forecast. The formula was measured on orders far smaller than all these funds selling together, so large drops are rough. Real funds can't see each other sell, can sell only part of a position, and are not the only owners.
+
+In the Terminal:
+
+```bash
+python game.py
+python game.py SE
+python game.py SE --start "Tiger Global" --gain 5
+```
+
+Read more: [the square-root law](https://arxiv.org/html/2502.16246v2) and [how selling by one trader makes others sell](https://www.nber.org/papers/w10755).
 
 ## 📝 How filings are handled
 
@@ -220,6 +265,7 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `crowding.sql` | Rules for crowding |
 | `check_crowding.py` | Checks tickers and volume |
 | `crowd.py` | Shows the ranking, or one stock |
+| `game.py` | Rules of the exit game |
 | `app.py` | Serves the web app |
 | `web/src/` | The web app's React code |
 | `web/dist/` | The finished build that `app.py` serves |

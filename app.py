@@ -8,14 +8,16 @@ import threading
 import webbrowser
 from contextlib import asynccontextmanager
 from datetime import date
+from typing import Annotated
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from common import ROOT, open_all
 from crowd import quarters
+from game import Assumptions, Owner, full_game, summary
 
 PORT = 8010
 MIN_FUNDS = 3
@@ -30,7 +32,7 @@ def rows(db, sql: str, values: list) -> list[dict]:
 
 PACE = 0.2  # how much of a day's trading the funds can be. The page can change it
 RANKING = """
-    SELECT cusip, ticker, issuer AS name, funds, funds_change, avg_weight, value_usd, shares, adv,
+    SELECT cusip, ticker, issuer AS name, funds, funds_change, avg_weight, value_usd, shares, adv, daily_move,
            shares_change, maybe_split, last_filed, days_to_sell, score, place
     FROM crowding(?, ?, ?, ?, ?, ?) WHERE place IS NOT NULL ORDER BY place, value_usd DESC, cusip"""
 
@@ -132,6 +134,42 @@ def fund(name: str) -> dict:
     if name not in data["funds"]:
         raise HTTPException(404, "That fund isn't loaded.")
     return {"holdings": data["holdings"].get(name, []), "filings": data["filings"].get(name, [])}
+
+
+# The exit game. The rules are in game.py, so the page never does this math itself.
+def assumptions(gain: Annotated[float, Query(ge=0, le=100)] = 3, cost: Annotated[float, Query(ge=0, le=100)] = 0.5,
+                strength: Annotated[float, Query(gt=0, le=10)] = 1, spread: Annotated[float, Query(ge=0, le=100)] = 50) -> Assumptions:
+    return Assumptions(gain / 100, cost / 100, strength, spread / 100)
+
+
+def players(cusip: str, focused: bool) -> list[Owner]:
+    return [Owner(o["fund"], o["shares"], o["weight"]) for o in data["owners"][cusip]
+            if o["shares"] and not (focused and o["style"] in ("multi-manager", "quant"))]
+
+
+@app.get("/api/game/{cusip}")
+def game(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False,
+         start: Annotated[list[str] | None, Query()] = None) -> dict:
+    stock = data["stocks"].get(cusip)
+    owners = stock and players(cusip, focused)
+    if not owners or not stock["daily_move"]:
+        raise HTTPException(404, "There isn't enough data to play this one.")
+    first = {max(owners, key=lambda o: (o.shares, o.fund)).fund} if start is None else set(start)
+    return {"cusip": cusip, "cost": rules.cost, **full_game(owners, first, stock["adv"], stock["daily_move"], rules)}
+
+
+@app.get("/api/games")
+def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False) -> list[dict]:
+    """The 50 most crowded stocks, easiest to tip first."""
+    def place(stock: dict) -> int | None:
+        return (stock["focused"] and stock["focused"]["place"]) if focused else stock["place"]
+
+    ranked = sorted((s for s in data["board"]["stocks"] if place(s) and s["daily_move"]), key=place)[:50]
+    found = []
+    for stock in ranked:
+        owners = players(stock["cusip"], focused)
+        found.append({"cusip": stock["cusip"], "owners": len(owners), **summary(owners, stock["adv"], stock["daily_move"], rules)})
+    return sorted(found, key=lambda g: (g["tip"] is None, g["tip"] or 0, -g["full_drop"]))
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web" / "dist", html=True))
