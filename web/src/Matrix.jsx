@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { STEP_LABELS, STYLES, STYLE_NAMES, days, money, percent, signed, step, whole } from "./format.js";
+import { STEP_LABELS, STYLES, STYLE_NAMES, days, money, percent, shortFund, signed, step, whole } from "./format.js";
 
 const PAGE = 40;
 const COLUMNS = {
@@ -31,8 +31,9 @@ export default function Matrix({ stocks, total, funds, open, searching }) {
 
   return (
     <section aria-label="Who owns what">
+      <p className="how">Each row is a company and each column is a fund. A filled square means that fund owns that company. Click a company for the details.</p>
       <div className="legend">
-        <span>Position size, as a share of the fund:</span>
+        <span>How big it is for the fund:</span>
         <ul>
           {STEP_LABELS.map((label, i) => <li key={label}><i className={`cell s${i}`} />{label}</li>)}
           <li><i className="cell s2 new" />bought this quarter</li>
@@ -56,7 +57,7 @@ export default function Matrix({ stocks, total, funds, open, searching }) {
               ))}
               {funds.map((f) => (
                 <th key={f.fund} scope="col" className={`fund ${starts.has(f.fund) ? "start" : ""} ${column === f.fund ? "lit" : ""}`}>
-                  <button onClick={() => open({ fund: f.fund })}>{f.fund.replace(" (DME Capital)", "").replace(" Fund Management", "").replace(" Family Office", "").replace(" Advisors", "")}</button>
+                  <button onClick={() => open({ fund: f.fund })}>{shortFund(f.fund)}</button>
                 </th>
               ))}
             </tr>

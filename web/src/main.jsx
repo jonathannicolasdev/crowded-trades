@@ -1,18 +1,20 @@
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import Summary from "./Summary.jsx";
 import Matrix from "./Matrix.jsx";
+import Pace from "./Pace.jsx";
 import Changes from "./Changes.jsx";
 import Funds from "./Funds.jsx";
 import Details from "./Details.jsx";
-import { BROAD, STYLES, day, whole } from "./format.js";
+import { BROAD, STYLES, day, niceName, whole } from "./format.js";
 import "./style.css";
 
-const TABS = { matrix: "Who owns what", changes: "What changed", funds: "The funds" };
+const TABS = { summary: "Summary", matrix: "Who owns what", changes: "What changed", funds: "The funds" };
 
 function App() {
   const [board, setBoard] = useState(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("matrix");
+  const [tab, setTab] = useState("summary");
   const [focused, setFocused] = useState(false);
   const [search, setSearch] = useState("");
   const [pace, setPace] = useState(20);
@@ -21,7 +23,7 @@ function App() {
   useEffect(() => {
     fetch("/api/board")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(setBoard)
+      .then((b) => setBoard({ ...b, stocks: b.stocks.map((s) => ({ ...s, filed_name: s.name, name: niceName(s.name, s.ticker) })) }))
       .catch(() => setError("The data didn't load. Check that python app.py is still running, then refresh this page."));
   }, []);
 
@@ -45,7 +47,7 @@ function App() {
   }, [board, focused, funds, pace]);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? stocks.filter((s) => s.ticker?.toLowerCase().startsWith(q) || s.name.toLowerCase().includes(q)) : stocks;
+    return q ? stocks.filter((s) => s.ticker?.toLowerCase().startsWith(q) || `${s.name} ${s.filed_name}`.toLowerCase().includes(q)) : stocks;
   }, [stocks, search]);
 
   if (error) return <p className="message" role="alert">{error}</p>;
@@ -58,6 +60,10 @@ function App() {
         <div className="wrap">
           <h1>Which stocks do the same hedge funds own?</h1>
           <p>
+            When many funds own the same stock, they can all rush for the exit at once. The more owners, and the longer they
+            need to sell, the more crowded it is.
+          </p>
+          <p className="dates">
             What {board.funds.length} funds held on <b>{day(board.quarter)}</b>. The public first saw this{" "}
             {filed[0] === filed.at(-1) ? <>on <b>{day(filed[0])}</b></> : <>between <b>{day(filed[0])}</b> and <b>{day(filed.at(-1))}</b></>}, when the funds filed.
           </p>
@@ -86,14 +92,14 @@ function App() {
           </label>
           {tab === "matrix" && (
             <label className="check">
-              Funds can be
-              <select value={pace} onChange={(e) => setPace(Number(e.target.value))}>
-                {[5, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n}%</option>)}
-              </select>
-              of a day's trading
+              Funds can be <Pace pace={pace} setPace={setPace} /> of a day's trading
             </label>
           )}
         </div>
+        {tab === "summary" && (
+          <Summary stocks={shown} total={stocks.length} funds={funds} previous={board.previous} pace={pace} setPace={setPace}
+            open={setOpen} showGrid={() => setTab("matrix")} />
+        )}
         {tab === "matrix" && <Matrix stocks={shown} total={stocks.length} funds={funds} open={setOpen} searching={!!search.trim()} />}
         {tab === "changes" && <Changes stocks={shown} previous={board.previous} open={setOpen} />}
         {tab === "funds" && <Funds funds={funds} open={setOpen} />}

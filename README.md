@@ -78,7 +78,8 @@ python app.py
 
 It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it.
 
-- **Who owns what:** every crowded stock against every fund, with its days to sell. Darker means a bigger share of that fund.
+- **Summary:** the most crowded stocks in plain words. Pick one to see who owns it, how long selling would take and what changed.
+- **Who owns what:** every crowded stock against every fund, with its days to sell. Darker (or brighter, in dark mode) means a bigger share of that fund.
 - **What changed:** where funds bought in or sold out since last quarter.
 - **The funds:** how much of each fund sits in the most crowded stocks.
 

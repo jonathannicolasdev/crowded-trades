@@ -24,3 +24,31 @@ export const STYLE_NAMES = {
   "stock picker": "Stock pickers", activist: "Activists", macro: "Macro", "multi-manager": "Multi-managers", quant: "Quant",
 };
 export const BROAD = ["multi-manager", "quant"];
+
+export const shortFund = (name) =>
+  [" (DME Capital)", " Fund Management", " Family Office", " Advisors"].reduce((n, end) => n.replace(end, ""), name);
+
+export const duration = (n) => {
+  const [count, unit] = n < 60 ? [Math.round(n / 5), "week"] : n < 252 ? [Math.round(n / 21), "month"] : [Math.round((n / 252) * 10) / 10, "year"];
+  return `about ${count === 1 ? "a" : count} ${unit}${count === 1 ? "" : "s"}`;
+};
+
+// Filings often have names like "CAMDEN PPTY TR". Only the look changes: the details show the filed name.
+const WORDS = {
+  hldgs: "Holdings", hldg: "Holding", hldngs: "Holdings", ppty: "Property", pptys: "Properties", matls: "Materials", tr: "Trust", intl: "International",
+  svcs: "Services", svc: "Service", mfg: "Manufacturing", pharmaceuticls: "Pharmaceuticals", pete: "Petroleum", finl: "Financial", fin: "Financial", grp: "Group",
+  tech: "Tech", technologys: "Technologies", mkts: "Markets", mtrs: "Motors", cos: "Companies", labs: "Labs", sys: "Systems", engr: "Engineering", res: "Resources",
+  amer: "America", natl: "National", cmnty: "Community", rlty: "Realty", rty: "Realty", ins: "Insurance", inds: "Industries", ltd: "Ltd", plc: "PLC", llc: "LLC", nv: "NV", sa: "SA", ag: "AG", lp: "LP", usa: "USA", us: "US",
+};
+const SMALL = ["of", "and", "the", "for", "in"];
+export const niceName = (name, ticker) => {
+  const words = name.replace(/\s+/g, " ").trim().replace(/[,.]?\s+(inc|corp|corporation|incorporated|co|new|del|com)\.?$/i, "").replace(/[,.]?\s+(inc|corp|corporation|incorporated|co)\.?$/i, "").replace(/\s+&$/, "").split(" ");
+  if (name !== name.toUpperCase()) return words.join(" ");
+  return words.map((word, i) => {
+    const low = word.toLowerCase();
+    if (WORDS[low]) return WORDS[low];
+    if (i && SMALL.includes(low)) return low;
+    if ((word === ticker && word.length <= 3) || word.includes("&") || /\d/.test(word) || (word.length <= 4 && !/[AEIOUY]/.test(word))) return word;
+    return low.replace(/(^|[-/'.])([a-z])/g, (all, before, letter) => (before === "'" ? all : before + letter.toUpperCase())).replace(/^Mc([a-z])/, (_, letter) => "Mc" + letter.toUpperCase());
+  }).join(" ");
+};

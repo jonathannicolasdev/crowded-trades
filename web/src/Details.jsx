@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { STYLE_NAMES, day, days, filingUrl, money, percent, signed, signedPercent, whole } from "./format.js";
+import { niceName, STYLE_NAMES, day, days, filingUrl, money, percent, signed, signedPercent, whole } from "./format.js";
 
 const CHANGE = { new: "Bought in", sold: "Sold out", unknown: "No earlier report" };
 const ROLE = { original: "Full report", restatement: "Corrected full report", "new holdings": "Added positions", unknown: "Amendment, type missing" };
@@ -56,7 +56,7 @@ function Fund({ fund, info, open, ranked }) {
       <thead><tr><th scope="col">Company</th>{options ? <th scope="col">Kind</th> : <th scope="col" className="number">Size in fund</th>}<th scope="col" className="number">Value</th><th scope="col">Filed</th></tr></thead>
       <tbody>{rows.map((h) => (
         <tr key={h.cusip + h.kind}>
-          <th scope="row">{ranked.has(h.cusip) ? <button onClick={() => open({ stock: h.cusip })}>{h.ticker ?? h.name} <small>{h.name}</small></button> : <>{h.ticker ?? h.name} <small>{h.name}</small></>}</th>
+          <th scope="row">{ranked.has(h.cusip) ? <button onClick={() => open({ stock: h.cusip })}>{h.ticker ?? h.name} <small>{niceName(h.name, h.ticker)}</small></button> : <>{h.ticker ?? h.name} <small>{niceName(h.name, h.ticker)}</small></>}</th>
           {options ? <td>{h.kind === "PUT" ? "Put" : "Call"}</td> : <td className="number">{percent(h.weight)}</td>}
           <td className="number">{money(h.value_usd)}</td><td>{day(h.last_filed)}</td>
         </tr>
@@ -101,8 +101,8 @@ export default function Details({ item, board, pace, open, close }) {
     <dialog ref={dialog} onClose={close} onClick={(e) => e.target === dialog.current && dialog.current.close()} aria-labelledby="details-title">
       <div className="inside">
         <button className="close" onClick={() => dialog.current.close()}>Close</button>
-        <h2 id="details-title">{stock ? stock.ticker ?? stock.name : fund.fund}</h2>
-        <p className="sub">{stock ? `${stock.name} · CUSIP ${stock.cusip}` : STYLE_NAMES[fund.style] ?? fund.style} · held on {day(board.quarter)}</p>
+        <h2 id="details-title">{stock ? stock.name : fund.fund}</h2>
+        <p className="sub">{stock ? `${stock.ticker ?? "No ticker"} · filed as ${stock.filed_name} · CUSIP ${stock.cusip}` : STYLE_NAMES[fund.style] ?? fund.style} · held on {day(board.quarter)}</p>
         {failed && <p role="alert">The details didn't load. Check that python app.py is still running.</p>}
         {!info && !failed && <p>Loading…</p>}
         {info && (stock && info.owners ? <Stock stock={stock} info={info} open={open} pace={pace} /> : fund && info.holdings ? <Fund fund={fund} info={info} open={open} ranked={ranked} /> : null)}
