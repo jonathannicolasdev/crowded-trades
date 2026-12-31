@@ -8,6 +8,13 @@ This project reads the SEC's free 13F filings, ranks stocks by how crowded they 
 
 **An example with made-up numbers:** 10 funds own 30 million shares of a company, and 5 million shares trade on a normal day. If together the funds can be 20% of that trading, they sell 1 million a day and need **30 trading days, about 6 weeks**, to get out.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/summary-dark.png">
+  <img src="docs/summary-light.png" alt="The Summary page: how many funds own the most crowded stock, how many trading days they would need to sell it, and what changed since last quarter">
+</picture>
+
+*Every screenshot here uses made-up companies and funds.*
+
 > **For learning, not trading signals.** 13F filings leave out short positions and are public up to 45 days after the quarter ends.
 
 ## 🧭 Progress
@@ -91,10 +98,23 @@ source .venv/bin/activate
 python app.py
 ```
 
-- **Summary:** the most crowded stocks in plain words. Pick one to see who owns it, how long selling would take and what changed.
-- **Who owns what:** every crowded stock against every fund, with its days to sell. Darker (or brighter, in dark mode) means a bigger share of that fund.
-- **What changed:** where funds bought in or sold out since last quarter.
-- **The funds:** how much of each fund sits in the most crowded stocks.
+**Summary** is the picture at the top of this page: the most crowded stocks in plain words. Pick one to see who owns it, how long selling would take and what changed.
+
+**Who owns what** shows every crowded stock against every fund. Stronger color means a bigger share of that fund: darker in light mode, brighter in dark mode.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/grid-dark.png">
+  <img src="docs/grid-light.png" alt="A grid with companies as rows and funds as columns. Filled squares show who owns what">
+</picture>
+
+**What changed** shows where funds bought in or sold out since last quarter.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/changes-dark.png">
+  <img src="docs/changes-light.png" alt="Two lists of bars: stocks that more funds bought into, and stocks that more funds sold out of">
+</picture>
+
+**The funds** shows how much of each fund sits in the most crowded stocks.
 
 You can change how fast the funds sell, or hide the five that own a bit of everything. Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
 
@@ -203,6 +223,7 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `app.py` | Serves the web app |
 | `web/src/` | The web app's React code |
 | `web/dist/` | The finished build that `app.py` serves |
+| `docs/` | The screenshots on this page |
 | `common.py` | Code the scripts share |
 | `tests/` | Tests with small made-up filings and prices |
 
