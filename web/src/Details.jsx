@@ -22,7 +22,7 @@ function Stock({ stock, info, open, pace, why }) {
       </p>
       {stock.maybe_split && <p className="hint">The company probably split its shares, so changes in share counts mean nothing here.</p>}
       <p className="hint">{whole(stock.shares)} shares ÷ ({whole(Math.round(stock.adv))} traded on an average day × {pace}%) = {days(alone(stock.shares))} days</p>
-      <p><button className="main" onClick={() => why(stock.cusip)}>Why do they own it?</button></p>
+      <p><button className="main" onClick={() => why(stock.ticker)}>Why do they own it?</button></p>
       <h3>Who owns it</h3>
       <div className="scroll"><table className="plain">
         <thead><tr><th scope="col">Fund</th><th scope="col" className="number">Size in fund</th><th scope="col" className="number">Value</th><th scope="col" className="number">Shares</th><th scope="col" className="number">Days alone</th><th scope="col" className="number">Change</th><th scope="col">Filed</th><th scope="col">Source</th></tr></thead>

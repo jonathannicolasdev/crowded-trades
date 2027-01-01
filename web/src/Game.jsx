@@ -27,7 +27,7 @@ function useJson(url) {
   return state;
 }
 
-const W = 640, H = 270, L = 50, R = 96, T = 14, B = 44;
+const W = 640, H = 270, L = 50, R = 104, T = 14, B = 44;
 
 function Chart({ game }) {
   const [at, setAt] = useState(null);
@@ -49,27 +49,27 @@ function Chart({ game }) {
   return (
     <figure className="chart">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" onMouseMove={move} onMouseLeave={() => setAt(null)}
-        aria-label={game.tip == null ? "Holding stays better than selling, however many shares are sold" : `Holding becomes worse than selling once ${percent(game.tip, 0)} of the shares are sold`}>
+        aria-label={game.tip == null ? "Staying is better than leaving, however many shares are sold" : `Staying becomes worse than leaving once ${percent(game.tip, 0)} of the shares are sold`}>
         {game.tip != null && <rect className="danger" x={x(game.tip)} y={T} width={x(1) - x(game.tip)} height={H - T - B} />}
         {ticks.map((v) => <g key={v}><line className={Math.abs(v) < 1e-9 ? "zero" : "grid"} x1={L} x2={x(1)} y1={y(v)} y2={y(v)} /><text x={L - 8} y={y(v) + 4} textAnchor="end">{percent(v, gap < 0.01 ? 1 : 0)}</text></g>)}
         {[0, 0.25, 0.5, 0.75, 1].map((v) => <text key={v} x={x(v)} y={H - B + 18} textAnchor="middle">{percent(v, 0)}</text>)}
         <text x={x(0.5)} y={H - 6} textAnchor="middle">Share of these funds' stock already sold</text>
         <path className="sell" d={path("sell")} /><path className="hold" d={path("hold")} />
-        <text className="name" x={x(1) + 9} y={y(end.hold) + 4 + apart}>Hold</text><text className="name" x={x(1) + 9} y={y(end.sell) + 4 - apart}>Sell now</text>
+        <text className="name" x={x(1) + 9} y={y(end.hold) + 4 + apart}>Stay</text><text className="name" x={x(1) + 9} y={y(end.sell) + 4 - apart}>Leave first</text>
         {game.tip != null && <circle cx={x(game.tip)} cy={y(-game.cost)} r="6" />}
         {point && <line className="cursor" x1={x(point.sold)} x2={x(point.sold)} y1={T} y2={H - B} />}
       </svg>
       <figcaption>
-        {point ? <><b>{percent(point.sold, 0)} sold:</b> holding returns {percent(point.hold)}, selling now returns {percent(point.sell)}.</>
-          : "What an average fund ends up with. Move over the chart for the numbers."}
+        {point ? <><b>{percent(point.sold, 0)} sold:</b> staying ends at {percent(point.hold)}, leaving first ends at {percent(point.sell)}.</>
+          : "What an average fund ends up with. Point at the chart to see the numbers."}
       </figcaption>
     </figure>
   );
 }
 
-export default function Game({ stocks, focused, open }) {
+export default function Game({ stocks, focused, open, first }) {
   const [rules, setRules] = useState(DEFAULTS);
-  const [picked, setPicked] = useState(null);
+  const [picked, setPicked] = useState(first);
   const [start, setStart] = useState(null); // null = the biggest owner
   const [all, setAll] = useState(false);
   const listed = stocks.slice(0, LISTED);
@@ -87,12 +87,13 @@ export default function Game({ stocks, focused, open }) {
   const toggle = (fund) => setStart(starters.includes(fund) ? starters.filter((f) => f !== fund) : [...starters, fund]);
   const followers = ready ? game.rounds.slice(1).reduce((n, r) => n + r.funds.length, 0) : 0;
   const last = ready && game.rounds.at(-1);
+  const end = ready && game.curve.at(-1); // what each choice is worth once all the funds have sold
 
   return (
     <>
       <p className="how">
-        Each fund chooses: <b>hold</b> and hope for a gain, or <b>sell now</b> and pay a small cost. Holding is fine until enough others sell and push
-        the price down. Change the assumptions and see when it stops being the best choice.
+        <b>What if these funds all rushed out of a stock?</b> Think of a cinema with one small door: if you expect a rush, you may want to leave first.
+        Pick a stock to see how big the rush could be.
       </p>
       <div className="summary game">
         <section className="ranking">
@@ -118,14 +119,45 @@ export default function Game({ stocks, focused, open }) {
           {failed && <p role="alert">There isn't enough price data to play this one. Pick another stock.</p>}
           {!ready && !failed && <p>Working it out…</p>}
           {ready && !failed && <>
-            {game.tip == null
-              ? <h2>For an average fund, <em>holding stays best</em>, even if all the others sell</h2>
-              : <h2>Holding stops being best once <em className="exit">{game.tip < 0.01 ? "under 1%" : percent(game.tip, 0)}</em> of these funds' stock is sold</h2>}
-            <p>
-              If all {game.owners.length} owners sold, the price would fall about <b>{percent(game.full_drop)}</b>. It normally moves about {percent(game.move)} in
-              a day, and together they hold {days(game.total / game.adv)} days' worth of all trading.
-            </p>
+            <h2>If all {game.owners.length} funds sold, the price might fall about <em className="exit">{percent(game.full_drop)}</em></h2>
+            <p className="answer">{game.tip == null
+              ? <><b>That alone wouldn't be a good reason to leave.</b> Staying still works out better in this example.</>
+              : <><b>That could be a reason to leave early.</b> Once {game.tip < 0.01 ? "under 1%" : `about ${percent(game.tip, 0)}`} of their stock is sold, leaving works out better in this example.</>}</p>
+
+            <ol className="steps">
+              <li>
+                <h3>How much do they hold?</h3>
+                <p>As much {stock.name} as normally trades in <b>{game.total / game.adv < 1 ? `${(game.total / game.adv).toFixed(1)} of a day` : `${days(game.total / game.adv)} days`}</b>, counting everyone who buys and sells.{" "}
+                  {game.total / game.adv < 1 ? "That's little, so the market could absorb it quite easily." : game.total / game.adv < 5 ? "Buyers would notice that much stock for sale." : "That's a lot of stock looking for buyers at the same time."}</p>
+              </li>
+              <li>
+                <h3>What would that do to the price?</h3>
+                <p>Push it down about <b>{percent(game.full_drop)}</b>. The price moves about {percent(game.move)} on a normal day anyway, so this is {" "}
+                  {game.full_drop <= game.move ? "no bigger than a normal day" : `like ${(game.full_drop / game.move).toFixed(1)} normal days at once, all downward`}.</p>
+              </li>
+              <li>
+                <h3>So is it better to stay or to leave first?</h3>
+                <table className="compared"><tbody>
+                  <tr><th scope="row">Stay while the others sell</th><td>{percent(game.gain)} hoped-for gain − {percent(game.full_drop)} drop</td><td><b>{percent(end.hold)}</b></td></tr>
+                  <tr><th scope="row">Leave first</th><td>the cost of selling</td><td><b>{percent(end.sell)}</b></td></tr>
+                </tbody></table>
+                <p>{end.hold >= end.sell ? "Staying" : "Leaving"} comes out ahead. {game.needed_gain === 0
+                  ? "The drop is smaller than the cost of selling, so this holds even for a fund that expects no gain."
+                  : <>It depends on the gain you assumed: staying only wins if a fund expects <b>more than {percent(game.needed_gain)}</b>.</>}</p>
+              </li>
+            </ol>
+            <p className="caution"><b>This isn't advice to keep or sell.</b> It only looks at these funds leaving. A stock can fall for many other reasons, such as bad results or a falling market, and none of them are in here.</p>
+
+            <h3 className="step">The same thing, step by step</h3>
+            <p>Read it from left to right, as more and more of their stock is sold. {game.tip == null
+              ? "The blue line stays above the orange one, so staying is better all the way."
+              : "Where the blue line drops below the orange one, leaving becomes the better choice."}</p>
             <Chart game={game} />
+            <details className="fold"><summary>Where do these numbers come from?</summary>
+              <p>The price drop uses a rule from market research, called the square-root law:</p>
+              <p className="formula">{percent(game.move)} normal daily move × √{(game.total / game.adv).toFixed(1)} days of trading{rules.strength === 1 ? "" : ` × ${rules.strength}`} ≈ {percent(game.full_drop)} drop</p>
+              <p>The square root means that selling four times as much only doubles the drop. The daily move and the trading come from real prices. How many shares the funds hold comes from their filings. The gain and the cost are your assumptions on the left.</p>
+            </details>
 
             <h3 className="step">3. Who sells first? <small>Click to change</small></h3>
             <div className="chips">
@@ -133,9 +165,9 @@ export default function Game({ stocks, focused, open }) {
                 <button key={o.fund} aria-pressed={starters.includes(o.fund)} onClick={() => toggle(o.fund)}>{shortFund(o.fund)} <small>{percent(o.share, 0)}</small></button>
               ))}
             </div>
-            <p className="hint">The number is how much of the group's stock that fund holds.</p>
+            <p className="hint">Orange funds sell first. The number is how much of the group's stock a fund holds.</p>
 
-            <h3 className="step">What happens next</h3>
+            <h3 className="step">Would the others follow?</h3>
             {!starters.length ? <p>Nobody sells, so the price doesn't fall and nobody has a reason to leave.</p> : (
               <ol className="chain">
                 {game.rounds.map((r, i) => (
@@ -149,12 +181,12 @@ export default function Game({ stocks, focused, open }) {
               ? `Nobody follows. A ${percent(last.drop)} drop isn't enough to make the others leave.`
               : `${plural(starters.length, "fund")} started it and ${followers} followed.`}</p>}
 
-            <h3 className="step">Could it turn into a run?</h3>
+            <h3 className="step">Could fear alone start a rush?</h3>
             <p>
-              Staying calm always works: if nobody sells, nobody needs to.{" "}
-              {game.worst === 0 ? "And a run can't hold together here. Even if funds expected the others to sell, they'd do better by holding."
-                : <>But fear can work too. If every fund expected the others to sell, <b>{game.worst === game.owners.length ? `all ${game.worst}` : `${game.worst} of ${game.owners.length}`}</b> would
-                  be right to sell, and the price would fall about {percent(game.worst_drop)}. Same stock, same facts, two very different endings.</>}
+              If everyone stays calm, nobody has a reason to sell.{" "}
+              {game.worst === 0 ? "Fear wouldn't be enough here either: even a fund that expected all the others to sell would do better by staying."
+                : <>But if every fund expected the others to sell, <b>{game.worst === game.owners.length ? `all ${game.worst}` : `${game.worst} of ${game.owners.length}`}</b> would
+                  be right to sell, and the price would fall about {percent(game.worst_drop)}. Same stock, same facts, two very different endings. That is why crowding matters.</>}
             </p>
             <button className="main" onClick={() => open({ stock: stock.cusip })}>See every owner and the filings</button>
           </>}
@@ -163,10 +195,10 @@ export default function Game({ stocks, focused, open }) {
 
       {board && (
         <section className="compare">
-          <h2>Which of the {board.length} most crowded stocks tip most easily?</h2>
+          <h2>Which of the {board.length} most crowded stocks are easiest to tip?</h2>
           <div className="scroll" tabIndex={0} role="region" aria-label="Comparison table, scrolls sideways">
             <table className="plain">
-              <thead><tr><th scope="col">Company</th><th scope="col" className="number">Owners</th><th scope="col" className="number">Drop if all sell</th><th scope="col" className="number">Holding stops being best at</th><th scope="col" className="number">Big owners needed to start a run</th></tr></thead>
+              <thead><tr><th scope="col">Company</th><th scope="col" className="number">Owners</th><th scope="col" className="number">Drop if all sell</th><th scope="col" className="number">Leaving becomes better at</th><th scope="col" className="number">Big owners needed to start a run</th></tr></thead>
               <tbody>{(all ? board : board.slice(0, 15)).map((g) => {
                 const s = stocks.find((one) => one.cusip === g.cusip);
                 return s && (

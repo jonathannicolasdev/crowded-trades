@@ -130,7 +130,9 @@ def full_game(owners: list[Owner], start: set[str], adv: float, move: float, rul
     worst = worst_ending(owners, adv, move, rules)
     return {
         **summary(owners, adv, move, rules),
-        "move": move, "adv": adv, "total": total,
+        "move": move, "adv": adv, "total": total, "gain": rules.gain,
+        # Expecting less than this, an average fund would be better off leaving before the others.
+        "needed_gain": max(0.0, price_drop(total, adv, move, rules) - rules.cost),
         "owners": [{"fund": o.fund, "share": o.shares / total, "gain": gains[o.fund]} for o in sorted(owners, key=lambda o: (-o.shares, o.fund))],
         "rounds": rounds,
         "holding": [o.fund for o in owners if o.fund not in selling],
@@ -204,7 +206,7 @@ def main() -> None:
         print(f"STILL HOLDING: {len(game['holding'])}")
         print(names_of(game["holding"]) + "\n")
         print(f"The average fund stops holding once {percent(game['tip'])} of the group's shares are sold." if game["tip"] is not None
-              else f"Holding stays best for the average fund, even if all of them sell and the price drops {percent(game['full_drop'], 1)}.")
+              else f"Even if all of them sold, the price drop of {percent(game['full_drop'], 1)} wouldn't be enough reason for the average fund to leave.")
         print(f"If everyone expected a run, {game['worst']} of {len(mine)} would be right to sell." if game["worst"] else "A run can't hold together: funds would do better by holding.")
     print(NOTICE)
     print(GAME_NOTICE)

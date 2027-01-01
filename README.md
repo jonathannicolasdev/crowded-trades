@@ -88,7 +88,7 @@ python check_crowding.py
 python crowd.py
 ```
 
-**Stage 4 (optional):** explain why funds own a stock. This needs [Docker](https://www.docker.com/products/docker-desktop/) and [Ollama](https://ollama.com/), both free. The setup is [below](#-why-they-own-it). Everything else works without them.
+**Stage 4 (optional):** explain why funds own a stock. This needs [Docker](https://www.docker.com/products/docker-desktop/) and [Ollama](https://ollama.com/), both free. The setup is [below](#-look-up-a-stock). Everything else works without them.
 
 ## 🖥️ See it in your browser
 
@@ -96,7 +96,7 @@ python crowd.py
 python app.py
 ```
 
-It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it. No internet connection is needed once the data is loaded, including for the AI.
+It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it. Once the data is loaded, only looking up a new company needs the internet.
 
 **To open it again another day:**
 
@@ -126,7 +126,7 @@ python app.py
 
 **Exit game** lets you ask what happens if some funds start selling. It is explained [below](#-the-exit-game).
 
-**Why they own it** looks for reasons in documents. It is explained [below](#-why-they-own-it).
+**Look up a stock** takes any US-listed company and shows which funds own it, how crowded it is and what documents say about why. It is explained [below](#-look-up-a-stock).
 
 You can change how fast the funds sell, or hide the five that own a bit of everything. Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
 
@@ -184,13 +184,13 @@ Each measure becomes a score by comparing the stock with all the others. The cro
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/game-dark.png">
-  <img src="docs/game-light.png" alt="The Exit game page: a chart where holding falls below selling, a choice of who sells first, and who follows">
+  <img src="docs/game-light.png" alt="The Exit game page: three numbered steps that explain what happens if all the funds sell, then a chart comparing staying with leaving first">
 </picture>
 
 Each fund has two choices, a simple version of a bank run:
 
-- **Sell now:** it loses the cost of selling.
-- **Hold:** it gets the gain it expects, minus the price drop caused by the funds that sell.
+- **Leave first:** it loses the cost of selling.
+- **Stay:** it gets the gain it expects, minus the price drop caused by the funds that sell.
 
 A fund sells only when that is truly better. When one fund sells, the price drops a little, which can push the next one to sell, and so on.
 
@@ -207,6 +207,8 @@ A fund sells only when that is truly better. When one fund sells, the price drop
 | How hard selling pushes the price | 1, about what research finds |
 | How much funds disagree on the gain | ±50% |
 
+The page explains each stock in three steps: how much the funds hold, what selling it would do to the price, and whether staying or leaving first works out better. It also shows how big the expected gain must be for staying to win.
+
 **These four are guesses, not facts.** The owners, their positions, the trading volume and the normal daily move are real. Funds with more of their money in a stock are assumed to expect more from it, so they leave last.
 
 **What it can't tell you:** it isn't a forecast. The formula was measured on orders far smaller than all these funds selling together, so large drops are rough. Real funds can't see each other sell, can sell only part of a position, and are not the only owners.
@@ -221,14 +223,16 @@ python game.py SE --start "Tiger Global" --gain 5
 
 Read more: [the square-root law](https://arxiv.org/html/2502.16246v2) and [how selling by one trader makes others sell](https://www.nber.org/papers/w10755).
 
-## 💬 Why they own it
+## 💬 Look up a stock
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/why-dark.png">
-  <img src="docs/why-light.png" alt="The Why they own it page: what the funds said, what the company does, what could attract an investor and what could go wrong, each sentence with a numbered source">
+  <img src="docs/why-light.png" alt="The Look up a stock page: a search box, which funds own the company, and an AI summary where each sentence has a numbered source">
 </picture>
 
-A 13F filing says what a fund owns, never why. So this stage collects documents, finds the passages that matter and lets an AI on your own computer summarise them. This is called RAG.
+Type a company or ticker, pick it and click **Explain with AI**. It works for any company with reports at the SEC, even if none of the funds own it.
+
+A 13F filing says what a fund owns, never why. So this page collects documents, finds the passages that matter and lets an AI on your own computer summarise them. This is called RAG.
 
 | Document | What it tells you |
 |---|---|
@@ -249,15 +253,15 @@ ollama pull qwen3.5:4b
 
 If you already run Qdrant on port 6333, skip the first line. This project keeps its documents in a separate collection called `crowded_trades`.
 
-**Then fill your library and ask:**
+Then open the app. The first time you look up a company, the app gets its newest reports from the SEC. It asks for your email if you haven't set `SEC_EMAIL`, sends it only to the SEC and forgets it when you stop the app. **Check the SEC for newer reports** replaces old ones.
+
+**To prepare several stocks at once,** use the Terminal:
 
 ```bash
 export SEC_EMAIL="you@example.com"
+python library.py NVDA AAPL
 python library.py --top 12
-python explain.py SE
 ```
-
-Or open the app and pick **Why they own it**. Run `library.py` again after new filings come out. It replaces old reports.
 
 **To add fund letters,** put PDF or text files in `letters/`, named with the fund and the date, like `Greenlight 2026-10-20.pdf`. Then run `python library.py --letters`. Git ignores them, because letters usually belong to the fund.
 

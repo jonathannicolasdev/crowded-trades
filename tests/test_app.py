@@ -50,6 +50,17 @@ def test_details_and_missing_pages(client):
     assert "Crowded trades" in client.get("/").text
 
 
+@pytest.fixture
+def listed(client, tmp_path, monkeypatch):
+    """The SEC's list of companies: one that the funds own and one that they don't."""
+    path = tmp_path / "companies.json"
+    path.write_text(json.dumps({"0": {"cik_str": 5, "ticker": "AAA", "title": "Alpha"}, "1": {"cik_str": 77, "ticker": "ZZ-B", "title": "Zeta Bolts Inc"}}))
+    monkeypatch.setattr(web.library, "COMPANIES", path)
+    web.data.pop("listed", None)
+    yield
+    web.data.pop("listed", None)
+
+
 def test_why_streams_sections_and_explains_problems(client, monkeypatch):
     part = {"section": "funds", "title": "T", "sentences": [], "sources": [], "found": 0, "removed": {}}
     asked = []
@@ -62,13 +73,36 @@ def test_why_streams_sections_and_explains_problems(client, monkeypatch):
     monkeypatch.setattr(web.explain, "explain", explain)
     web.answers.clear()
     for _ in range(2):
-        assert [json.loads(line) for line in client.get(f"/api/why/{A}").text.splitlines()] == [part]
+        assert [json.loads(line) for line in client.get("/api/why/AAA").text.splitlines()] == [part]
     assert asked == [(A, "AAA", ["Fund 1", "Fund 2", "Fund 3"])]  # the second time came from memory
 
     def broken(**wanted):
         raise web.library.LibraryError("Qdrant isn't running.")
     monkeypatch.setattr(web.library, "documents", broken)
     monkeypatch.setattr(web.library, "ready", broken)
-    assert json.loads(client.get(f"/api/why/{A}").text) == {"problem": "Qdrant isn't running."}
-    assert client.get("/api/why").json()["problem"] == "Qdrant isn't running."
+    assert json.loads(client.get("/api/why/AAA").text) == {"problem": "Qdrant isn't running."}
+    assert client.get("/api/library").json()["problem"] == "Qdrant isn't running."
+    assert len(client.get("/api/company/AAA").json()["owners"]) == 3  # who owns it doesn't need Qdrant
     assert client.get("/api/why/NOPE").status_code == 404
+
+
+def test_searching_any_company(client, listed):
+    def found(q):
+        return [(c["ticker"], c["funds"]) for c in client.get("/api/search", params={"q": q}).json()["found"]]
+    assert found("aaa") == [("AAA", 3)] and found("bolts") == found("zz.b") == found("ZZB") == [("ZZ-B", 0)]
+    assert found("") == found("nothing like it") == []
+
+
+def test_documents_need_an_email_and_then_go_to_the_right_place(client, listed, monkeypatch):
+    monkeypatch.setenv("SEC_EMAIL", "")
+    asked = []
+    monkeypatch.setattr(web.library, "documents", lambda **wanted: [dict(form="10-K", filed="2026-02-01", fund=None, url="u", document="K")])
+    monkeypatch.setattr(web.library, "collect", lambda sec, cusip, ticker, owners: asked.append((cusip, ticker, owners)))
+    assert client.post("/api/company/AAA/documents").json() == {"problem": "needs email"} and asked == []
+    assert client.post("/api/email", json={"email": "not an email"}).status_code == 422
+    assert client.post("/api/email", json={"email": "me@example.org"}).json() == {"problem": None}
+    for ticker in ("AAA", "ZZB"):
+        assert client.post(f"/api/company/{ticker}/documents").json() == {"problem": None}
+    assert asked == [(A, "AAA", {"1": "Fund 1", "2": "Fund 2", "3": "Fund 3"}), (None, "ZZ-B", {})]
+    company = client.get("/api/company/ZZ-B").json()
+    assert (company["id"], company["owners"], company["place"]) == ("CIK77", [], None)

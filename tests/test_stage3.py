@@ -108,3 +108,14 @@ def test_app_plays_the_same_game(client):  # noqa: F811
     assert client.get(url, params={"gain": -1}).status_code == 422
     assert [g["cusip"] for g in client.get("/api/games").json()]
     assert client.get("/api/game/NOPE").status_code == 404
+
+
+def test_the_gain_needed_to_stay_is_where_the_choice_flips():
+    from dataclasses import replace
+    owners = [Owner("A", 600, 0.1), Owner("B", 400, 0.1)]
+    rules = Assumptions()
+    needed = full_game(owners, {"A"}, 100, 0.02, rules)["needed_gain"]
+    assert needed > 0
+    assert full_game(owners, {"A"}, 100, 0.02, replace(rules, gain=needed + 0.001))["tip"] is None
+    assert full_game(owners, {"A"}, 100, 0.02, replace(rules, gain=needed - 0.001))["tip"] is not None
+    assert full_game(owners, {"A"}, 1e9, 0.02, rules)["needed_gain"] == 0  # the drop is smaller than the cost

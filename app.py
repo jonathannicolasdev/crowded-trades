@@ -5,6 +5,7 @@
 It reads the databases once, when it starts. After running build.py or market.py, start it again.
 """
 import json
+import os
 import threading
 import webbrowser
 from contextlib import asynccontextmanager
@@ -16,12 +17,15 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 import explain
 import library
 from common import ROOT, open_all
 from crowd import quarters
+from download import friendly_errors, web_client
 from game import Assumptions, Owner, full_game, summary
+from market import key
 
 PORT = 8010
 MIN_FUNDS = 3
@@ -98,10 +102,19 @@ def load() -> dict:
     top = {stock["cusip"] for stock in stocks if stock["place"] <= 50}
     for fund in funds:
         fund["in_top50"] = sum(o["weight"] or 0 for c in top for o in owners.get(c, []) if o["fund"] == fund["fund"])
+
+    # Everything the funds own, by ticker. Ranked stocks win if two share a ticker.
+    held: dict[str, dict] = {}
+    for stock in stocks:
+        held.setdefault(key(stock["ticker"] or ""), {"id": stock["cusip"], "ticker": stock["ticker"], "name": stock["name"], "place": stock["place"], "funds": stock["funds"]})
+    for cusip, ticker, name in db.execute("SELECT cusip, ticker, name FROM market.tickers WHERE quarter = ? ORDER BY cusip", [quarter]).fetchall():
+        if count := sum(bool(o["shares"]) for o in owners.get(cusip, [])):
+            held.setdefault(key(ticker), {"id": cusip, "ticker": ticker, "name": name, "place": None, "funds": count})
+    held.pop("", None)
     db.close()
     return {
         "board": {"quarter": quarter, "previous": before, "min_funds": MIN_FUNDS, "pace": PACE, "left_out": left_out, "funds": funds, "stocks": stocks},
-        "owners": owners, "options": options, "holdings": holdings, "filings": filings,
+        "held": held, "owners": owners, "options": options, "holdings": holdings, "filings": filings,
         "stocks": {stock["cusip"]: stock for stock in stocks}, "funds": {fund["fund"]: fund for fund in funds},
     }
 
@@ -176,34 +189,119 @@ def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = F
     return sorted(found, key=lambda g: (g["tip"] is None, g["tip"] or 0, -g["full_drop"]))
 
 
-# Why they own it. The AI writes words only, and explain.py checks every sentence first.
+# Look up one company, crowded or not. The AI writes words only, and explain.py checks every sentence first.
 answers: dict[tuple, list[dict]] = {}
+collecting = threading.Lock()
+NEEDS_EMAIL = "needs email"
 
 
-@app.get("/api/why")
-def why_ready() -> dict:
-    """Which stocks the library can explain."""
+def listed() -> dict[str, tuple[int, str, str]]:
+    """Every company on the SEC's list, once it has been downloaded."""
+    if not data.get("listed"):
+        data["listed"] = library.read_companies()
+    return data["listed"]
+
+
+def find(ticker: str) -> dict:
+    """What we know about a ticker. "id" is where its documents are kept in the library."""
+    wanted = key(ticker.upper())
+    if held := data["held"].get(wanted):
+        return held
+    if company := listed().get(wanted):
+        cik, name, symbol = company
+        return {"id": f"CIK{cik}", "ticker": symbol, "name": name, "place": None, "funds": 0}
+    raise HTTPException(404, "No company with that ticker was found.")
+
+
+def with_sec(job) -> str | None:
+    """Do a job that needs the SEC. Returns what went wrong, if anything."""
+    if "@" not in os.getenv("SEC_EMAIL", ""):
+        return NEEDS_EMAIL
     try:
-        return {"ready": library.ready(), "problem": None, "model": explain.AI_MODEL}
+        with collecting, web_client() as web, friendly_errors():
+            job(library.Sec(web))
+    except SystemExit as stopped:
+        return str(stopped.code).strip()
     except explain.PROBLEMS as problem:
-        return {"ready": {}, "problem": explain.message(problem), "model": explain.AI_MODEL}
+        return explain.message(problem)
+    return None
 
 
-@app.get("/api/why/{cusip}")
-def why(cusip: str) -> StreamingResponse:
+class Email(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[A-Za-z]+$", max_length=200)
+
+
+@app.post("/api/email")
+def set_email(body: Email) -> dict:
+    """Kept in memory until the app stops. Only the SEC receives it."""
+    os.environ["SEC_EMAIL"] = body.email
+    return {"problem": with_sec(lambda sec: sec.companies())}
+
+
+@app.get("/api/search")
+def search(q: Annotated[str, Query(max_length=60)]) -> dict:
+    """Up to 8 companies: a matching ticker first, then names. Stocks the funds own come before the others."""
+    text, wanted = q.strip().lower(), key(q.strip().upper())
+    everyone = {**{k: {"ticker": t, "name": n, "place": None, "funds": 0} for k, (_, n, t) in listed().items()}, **data["held"]}
+    found = []
+    for symbol, company in everyone.items():
+        name = company["name"].lower()
+        match = (0 if wanted and symbol == wanted else 1 if name.startswith(text) else 2 if wanted and symbol.startswith(wanted) else 3 if f" {text}" in name else None)
+        if text and match is not None:
+            found.append((match, -company["funds"], len(name), symbol, company))
+    return {"found": [f[-1] for f in sorted(found, key=lambda f: f[:4])[:8]], "everywhere": bool(listed())}
+
+
+@app.get("/api/library")
+def in_library() -> dict:
+    """The companies that can be explained right away."""
+    try:
+        ready = library.ready()
+    except explain.PROBLEMS as problem:
+        return {"companies": [], "problem": explain.message(problem)}
+    known = {c["id"]: c for c in data["held"].values()}
+    for cik, name, symbol in listed().values():
+        known.setdefault(f"CIK{cik}", {"ticker": symbol, "name": name, "place": None, "funds": 0})
+    return {"companies": sorted((known[i] for i in ready if i in known), key=lambda c: (c["place"] is None, c["place"] or 0, c["name"])), "problem": None}
+
+
+@app.get("/api/company/{ticker}")
+def company(ticker: str) -> dict:
+    found = find(ticker)
+    owners = [{"fund": o["fund"], "weight": o["weight"], "filed": o["last_filed"]} for o in data["owners"].get(found["id"], []) if o["shares"]]
+    try:
+        documents = [{k: d[k] for k in ("form", "filed", "fund", "url")} for d in library.documents(cusip=found["id"])]
+        return {**found, "owners": owners, "documents": documents, "problem": None}
+    except explain.PROBLEMS as problem:
+        return {**found, "owners": owners, "documents": [], "problem": explain.message(problem)}
+
+
+@app.post("/api/company/{ticker}/documents")
+def get_documents(ticker: str) -> dict:
+    """Get a company's newest filings from the SEC. Runs only when the person asks."""
+    found = find(ticker)
+    ciks = {fund["cik"]: name for name, fund in data["funds"].items()}
+    holding = {o["fund"] for o in data["owners"].get(found["id"], []) if o["shares"]}
+    cusip = None if found["id"].startswith("CIK") else found["id"]
+    problem = with_sec(lambda sec: library.collect(sec, cusip, found["ticker"], {cik: name for cik, name in ciks.items() if name in holding}))
+    if not problem and not company(ticker)["documents"]:
+        problem = "The SEC has no yearly or quarterly report for this one. It may be a fund, or a foreign company that doesn't file them."
+    return {"problem": problem}
+
+
+@app.get("/api/why/{ticker}")
+def why(ticker: str) -> StreamingResponse:
     """One line of JSON for each finished section."""
-    stock = data["stocks"].get(cusip)
-    if not stock:
-        raise HTTPException(404, "That stock isn't in the ranking.")
+    found = find(ticker)
 
     def sections():
         try:
-            owners = [o["fund"] for o in data["owners"][cusip] if o["shares"]]
+            owners = [o["fund"] for o in data["owners"].get(found["id"], []) if o["shares"]]
             letters = [d["document"] for d in library.documents(kind="letter")]
-            known = (cusip, *sorted(d["document"] for d in library.documents(cusip=cusip)), *sorted(letters))
+            known = (found["id"], *sorted(d["document"] for d in library.documents(cusip=found["id"])), *sorted(letters))
             if known not in answers:  # asking the AI takes a while, so each answer is kept until the library changes
                 parts = []
-                for part in explain.explain(cusip, stock["ticker"] or stock["name"], owners):
+                for part in explain.explain(found["id"], found["ticker"], owners):
                     parts.append(part)
                     yield json.dumps(part) + "\n"
                 answers[known] = parts

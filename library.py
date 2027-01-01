@@ -13,6 +13,7 @@ What it collects:
 It needs Qdrant, the same one as in the vector-search-qdrant project, and keeps to its own collection.
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -34,6 +35,7 @@ from market import key
 COLLECTION = "crowded_trades"  # separate from your notes
 MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 LETTERS = ROOT / "letters"
+COMPANIES = DB.parent / "company_tickers.json"  # the SEC's list of companies, kept for a week
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
 FILINGS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/{document}"
@@ -238,8 +240,19 @@ class Sec:
         return response
 
     @lru_cache
-    def companies(self) -> dict[str, tuple[int, str]]:
-        return {key(c["ticker"].upper()): (c["cik_str"], c["title"]) for c in self.get(TICKERS).json().values()}
+    def companies(self) -> dict[str, tuple[int, str, str]]:
+        if not COMPANIES.exists() or time.time() - COMPANIES.stat().st_mtime > 7 * 86400:
+            answer = self.get(TICKERS).json()
+            COMPANIES.parent.mkdir(parents=True, exist_ok=True)
+            COMPANIES.write_text(json.dumps(answer))
+        return read_companies()
+
+
+def read_companies() -> dict[str, tuple[int, str, str]]:
+    """{ticker without dots: (CIK, name, ticker)}, or nothing if the list was never downloaded."""
+    if not COMPANIES.exists():
+        return {}
+    return {key(c["ticker"].upper()): (c["cik_str"], c["title"], c["ticker"].upper()) for c in json.loads(COMPANIES.read_text()).values()}
 
 
 def recent_filings(answer: dict) -> list[dict]:
@@ -259,12 +272,15 @@ def company_reports(filings: list[dict]) -> list[dict]:
     return [f for f in (main, quarterly) if f and (f is main or not main or f["filingDate"] > main["filingDate"])]
 
 
-def collect(sec: Sec, cusip: str, ticker: str, owners: dict[str, str]) -> list[str]:
-    """Get one stock's documents. owners: {CIK: fund}. Returns a line to print for each document."""
+def collect(sec: Sec, cusip: str | None, ticker: str, owners: dict[str, str]) -> list[str]:
+    """Get one stock's documents. owners: {CIK: fund}. Returns a line to print for each document.
+
+    A company that none of the funds own has no CUSIP here, so it is filed under its CIK."""
     company = sec.companies().get(key(ticker))
     if not company:
         return [f"{ticker}: the SEC lists no company for this ticker"]
-    cik, name = company
+    cik, name, _ = company
+    cusip = cusip or f"CIK{cik}"
     filings = recent_filings(sec.get(FILINGS.format(cik=cik)).json())
     shared = {"cusip": cusip, "ticker": ticker, "company": name}
     lines = []
@@ -348,8 +364,10 @@ def main() -> None:
                                 [quarter, before or date.min, date.max]).fetchall()
             wanted = {key(t.upper()) for t in args.tickers}
             chosen = [s for i, s in enumerate(stocks) if i < args.top or key(s[1]) in wanted]
-            if lost := wanted - {key(s[1]) for s in chosen}:
-                print(f"Not in the ranking: {', '.join(sorted(lost))}")
+            for other in sorted(wanted - {key(s[1]) for s in chosen}):  # not ranked, or not owned at all
+                held = db.execute("""SELECT t.cusip FROM market.tickers t JOIN share_holdings h USING (cusip)
+                    WHERE t.quarter = ? AND h.period = ? AND t.key = ? LIMIT 1""", [quarter, quarter, other]).fetchone()
+                chosen.append((held and held[0], other))
             with web_client() as web, friendly_errors():
                 sec = Sec(web)
                 for cusip, ticker in chosen:

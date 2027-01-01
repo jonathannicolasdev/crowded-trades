@@ -26,7 +26,8 @@ AI_MODEL = os.getenv("AI_MODEL", "qwen3.5:4b")
 SHARED_WORDS = 0.35  # how much of a sentence must appear in the passage it cites
 
 SYSTEM_PROMPT = """You answer questions using ONLY the numbered passages you are given.
-- Write 2 to 4 short, plain sentences. No headings, lists or bold text.
+- Write 3 to 5 short sentences for a beginner. Use everyday words, and explain any special term in a few words.
+- Stay close to what the passages say, and give concrete examples from them. No headings, lists or bold text.
 - End every sentence with the passage it came from, like [1] or [2].
 - Never write numbers, dates, amounts or percentages. Describe things in words.
 - If the passages don't answer the question, write only: NOT FOUND
@@ -36,8 +37,8 @@ SYSTEM_PROMPT = """You answer questions using ONLY the numbered passages you are
 QUESTIONS = [
     ("business", "What the company does", "What does {name} do, and how does it make money?",
      ["{name} overview of our business, products and services", "how we generate revenue and who our customers are"]),
-    ("appeal", "What could attract an investor", "According to the company, what are its strengths and its plans to grow?",
-     ["{name} competitive strengths and advantages", "growth strategy, expansion and opportunities"]),
+    ("appeal", "What could attract an investor", "What does the company say it does better than its rivals, and how does it plan to grow? Leave out risks, past results and cost cuts.",
+     ["our competitive strengths: we believe these advantages set us apart from competitors", "our strategy: how we intend to grow, expand and win new customers"]),
     ("risks", "What could go wrong", "According to the company, what are the main risks to its business?",
      ["risks that could materially harm our business and results", "competition, regulation and dependence on key customers or suppliers"]),
 ]
@@ -171,12 +172,16 @@ def explain(cusip: str, ticker: str, owners: list[str], ai=None) -> Iterator[dic
         return {"section": name, "title": title, "sentences": kept, "sources": used, "found": len(sources),
                 "removed": {reason: n for reason, n in removed.items() if n}}
 
-    said = fund_sources(cusip, company, ticker, owners)
-    yield section("funds", "What the funds themselves say", f"Why do these funds own {company}, and what do they want from it? Name the fund in each sentence.", said)
+    if owners:
+        said = fund_sources(cusip, company, ticker, owners)
+        yield section("funds", "What the funds themselves say", f"Why do these funds own {company}, and what do they want from it? Name the fund in each sentence.", said)
+    # Quarterly reports are mostly results, so what a company does and plans comes from the yearly one.
+    yearly = [d["document"] for d in filings if d["form"] not in library.QUARTERLY] or [d["document"] for d in filings]
     for name, title, question, searches in QUESTIONS:
         sources = {}
+        wanted = {"cusip": cusip} if name == "risks" else {"cusip": cusip, "document": yearly}
         for text in searches:
-            for p in library.search(text.format(name=company), 4, kind="company", cusip=cusip):
+            for p in library.search(text.format(name=company), 4, kind="company", **wanted):
                 sources[(p["document"], p["order"])] = p
         yield section(name, title, question.format(name=company), list(sources.values())[:7])
 
@@ -192,7 +197,7 @@ def main() -> None:
     row = db.execute("""SELECT cusip, ticker, issuer, funds, funds_change, days_to_sell, last_filed, place FROM crowding(?, ?, ?, false, 0.2, 3)
         WHERE place IS NOT NULL AND upper(ticker) = upper(?)""", [quarter, before or date.min, date.max, ticker]).fetchone()
     if not row:
-        sys.exit(f"{ticker} isn't in the ranking. Use a ticker from: python crowd.py")
+        sys.exit(f"{ticker} isn't in the ranking. To explain any company, run python app.py and open Look up a stock.")
     cusip, ticker, name, funds, change, days, filed, place = row
     owners = [f for f, in db.execute("SELECT fund FROM share_holdings WHERE period = ? AND cusip = ? AND amount > 0", [quarter, cusip]).fetchall()]
     try:

@@ -4,14 +4,14 @@ import Summary from "./Summary.jsx";
 import Matrix from "./Matrix.jsx";
 import Pace from "./Pace.jsx";
 import Game from "./Game.jsx";
-import Why from "./Why.jsx";
+import Look from "./Look.jsx";
 import Changes from "./Changes.jsx";
 import Funds from "./Funds.jsx";
 import Details from "./Details.jsx";
 import { BROAD, STYLES, day, niceName, whole } from "./format.js";
 import "./style.css";
 
-const TABS = { summary: "Summary", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game", why: "Why they own it" };
+const TABS = { summary: "Summary", look: "Look up a stock", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game" };
 
 function App() {
   const [board, setBoard] = useState(null);
@@ -21,7 +21,8 @@ function App() {
   const [search, setSearch] = useState("");
   const [pace, setPace] = useState(20);
   const [open, setOpen] = useState(null); // { stock } or { fund }
-  const [asked, setAsked] = useState(null); // the stock to explain
+  const [played, setPlayed] = useState(null); // the stock to start the exit game with
+  const [asked, setAsked] = useState(null); // the ticker to look up
 
   useEffect(() => {
     fetch("/api/board")
@@ -85,14 +86,14 @@ function App() {
               <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)}>{name}</button>
             ))}
           </nav>
-          {tab !== "funds" && (
+          {tab !== "funds" && tab !== "look" && (
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="Find a company or ticker" aria-label="Find a company or ticker" />
           )}
-          <label className="check">
+          {tab !== "look" && <label className="check">
             <input type="checkbox" checked={focused} onChange={(e) => setFocused(e.target.checked)} />
             Hide funds that own a bit of everything
-          </label>
+          </label>}
           {tab === "matrix" && (
             <label className="check">
               Funds can be <Pace pace={pace} setPace={setPace} /> of a day's trading
@@ -105,8 +106,9 @@ function App() {
         )}
         {tab === "matrix" && <Matrix stocks={shown} total={stocks.length} funds={funds} open={setOpen} searching={!!search.trim()} />}
         {tab === "changes" && <Changes stocks={shown} previous={board.previous} open={setOpen} />}
-        {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} />}
-        {tab === "why" && <Why stocks={shown} quarter={board.quarter} picked={asked} setPicked={setAsked} open={setOpen} />}
+        {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} first={played} />}
+        {tab === "look" && <Look board={board} pace={pace} picked={asked} setPicked={setAsked} open={setOpen}
+          play={(cusip) => { setFocused(false); setSearch(""); setPlayed(cusip); setTab("game"); window.scrollTo(0, 0); }} />}
         {tab === "funds" && <Funds funds={funds} open={setOpen} />}
       </main>
       <footer className="wrap">
@@ -126,7 +128,7 @@ function App() {
         </p>
       </footer>
       {open && <Details item={open} board={board} pace={pace} open={setOpen} close={() => setOpen(null)}
-        why={(cusip) => { setOpen(null); setSearch(""); setAsked(cusip); setTab("why"); window.scrollTo(0, 0); }} />}
+        why={(ticker) => { setOpen(null); setAsked(ticker); setTab("look"); window.scrollTo(0, 0); }} />}
     </>
   );
 }

@@ -31,11 +31,12 @@ def fake_embed(texts):
 
 
 @pytest.fixture
-def shelf(monkeypatch):
+def shelf(monkeypatch, tmp_path):
     client = QdrantClient(":memory:")
     client.create_collection(library.COLLECTION, vectors_config=VectorParams(size=384, distance=Distance.COSINE))
     monkeypatch.setattr(library, "qdrant", lambda: client)
     monkeypatch.setattr(library, "embed", fake_embed)
+    monkeypatch.setattr(library, "COMPANIES", tmp_path / "companies.json")
     monkeypatch.setattr(library.time, "sleep", lambda _: None)
     return client
 
@@ -154,6 +155,7 @@ def test_a_whole_explanation(shelf):
     parts = list(explain.explain("C1", "SE", ["Fund Seven"], ai))
     assert [p["section"] for p in parts] == ["funds", "business", "appeal", "risks"]
     assert parts[0]["found"] == 0 and len(asked) == 3  # nothing from the funds, so the AI isn't asked to guess
+    assert [p["section"] for p in explain.explain("C1", "SE", [], ai)] == ["business", "appeal", "risks"]  # nobody owns it
     assert parts[1]["sentences"][0]["sources"] == [1] and parts[1]["removed"] == {"number": 1}
     assert parts[1]["sources"][0]["filed"] == "2026-04-20"
     assert parts[2]["sources"] == [] and parts[2]["sentences"][0]["sources"] == [1]  # the same passage keeps its number
