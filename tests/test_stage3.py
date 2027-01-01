@@ -108,6 +108,10 @@ def test_app_plays_the_same_game(client):  # noqa: F811
     assert client.get(url, params={"gain": -1}).status_code == 422
     assert [g["cusip"] for g in client.get("/api/games").json()]
     assert client.get("/api/game/NOPE").status_code == 404
+    rough = client.get(url, params={"market": "rough"}).json()
+    assert rough["move"] == rough["moves"]["rough"] == pytest.approx(2 * rough["moves"]["calm"])  # no saved prices here
+    bad = client.get(url.replace("/game/", "/shock/"), params={"news": 50, "limit": 10}).json()
+    assert bad["forced"] == bad["owners"] and bad["total"] > 0.5 and bad["move"] == rough["move"]
 
 
 def test_the_gain_needed_to_stay_is_where_the_choice_flips():
@@ -119,3 +123,39 @@ def test_the_gain_needed_to_stay_is_where_the_choice_flips():
     assert full_game(owners, {"A"}, 100, 0.02, replace(rules, gain=needed + 0.001))["tip"] is None
     assert full_game(owners, {"A"}, 100, 0.02, replace(rules, gain=needed - 0.001))["tip"] is not None
     assert full_game(owners, {"A"}, 1e9, 0.02, rules)["needed_gain"] == 0  # the drop is smaller than the cost
+
+
+def test_bad_news_forces_funds_out_one_after_another():
+    from game import loss_limits, shock
+    owners = [Owner("Big", 100, 0.10), Owner("Mid", 100, 0.05), Owner("Small", 100, 0.01)]
+    assert loss_limits(owners, 0.2) == pytest.approx({"Big": 0.1, "Mid": 0.2, "Small": 0.3})
+    quiet = shock(owners, 100, 0.12, Assumptions(), 0.05, 0.2)
+    assert (quiet["forced"], quiet["crowd"], len(quiet["holding"])) == (0, 0, 3)
+    hit = shock(owners, 100, 0.12, Assumptions(), 0.10, 0.2)
+    assert [r["funds"] for r in hit["rounds"]] == [["Big"], ["Mid"]] and hit["holding"] == ["Small"]
+    assert hit["rounds"][0]["total"] == pytest.approx(1 - 0.9 * 0.88)  # 20.8%, which is past Mid's 20%
+    assert hit["total"] == pytest.approx(1 - 0.9 * (1 - 0.12 * 2 ** 0.5)) and hit["news"] + hit["crowd"] == pytest.approx(hit["total"])
+    assert shock(owners[:1], 100, 0.12, Assumptions(), 0.2, 0.2)["forced"] == 1  # a lone owner has the average limit
+
+
+def test_prices_handle_splits_gaps_and_worst_days(tmp_path, monkeypatch):
+    import json
+    from datetime import date, timedelta
+    import prices
+    days = [d for d in (date(2026, 1, 5) + timedelta(n) for n in range(60)) if d.weekday() < 5]
+    close = 100.0
+    for i, d in enumerate(days):
+        close *= 0.9 if i == 30 else 1.01 if i % 2 else 0.99
+        rows = [["AB.C", 5, close / 10 if i >= 20 else close], ["ABpC", 5, 1]]  # a 10-for-1 split on day 20
+        if i != 40:
+            rows.append(["GAP", 5, 50 if i < 40 else 5])  # a day is missing, so the fall across it isn't a one-day fall
+        (tmp_path / f"volume-{d}.json").write_text(json.dumps(rows))
+    (tmp_path / "volume-2026-04-01.json").write_text("[]")  # a holiday
+    (tmp_path / "splits-a.json").write_text(json.dumps([["AB.C", str(days[20]), 1, 10]]))
+    (tmp_path / "splits-b.json").write_text(json.dumps([["AB.C", str(days[20]), 1, 10]]))  # the same split, saved twice
+    monkeypatch.setattr(prices, "PRICES_DB", tmp_path / "p.duckdb")
+    assert prices.build(tmp_path, prices.PRICES_DB) == len(days)
+    found = prices.worst_days("ABC", 2)
+    assert found["worst"][0] == {"day": days[30], "fall": pytest.approx(0.1)} and found["worst"][1]["fall"] == pytest.approx(0.01)
+    assert prices.worst_days("GAP")["worst"] == [] and prices.worst_days("NOPE") is None
+    assert prices.rough_months()["ABC"][0] == pytest.approx(0.01 * 1.4826, rel=0.01)

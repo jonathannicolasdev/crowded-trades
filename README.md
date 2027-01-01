@@ -213,6 +213,23 @@ The page explains each stock in three steps: how much the funds hold, what selli
 
 **What it can't tell you:** it isn't a forecast. The formula was measured on orders far smaller than all these funds selling together, so large drops are rough. Real funds can't see each other sell, can sell only part of a position, and are not the only owners.
 
+### When bad news hits
+
+Big falls usually start with news, not with these funds. Pick **Bad news hits** to see how the crowd can make one worse:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/shock-dark.png">
+  <img src="docs/shock-light.png" alt="The Bad news hits view: a bar split into the fall from the news and the fall added by the funds, and the order in which funds are forced to sell">
+</picture>
+
+1. You choose how far the news knocks the price down, or pick one of the stock's real worst days.
+2. Funds that have lost too much must sell. You choose the average limit, and limits run from half to one and a half times that.
+3. Their selling pushes the price lower, which can force the next funds out.
+
+Days like that are rough, so the code uses how much the stock moved in its wildest month. That needs the saved prices [below](#-save-prices). Without them it assumes twice the normal daily move.
+
+**It can't tell you when bad news comes or what it will be.** Funds don't publish their loss limits, so those are guesses too.
+
 In the Terminal:
 
 ```bash
@@ -267,9 +284,9 @@ python library.py --top 12
 
 **Limits:** only Schedule 13Ds from the last two years are read. Foreign companies file yearly reports but no 10-Q, so their information can be older.
 
-## 💾 Save prices for stage 5
+## 💾 Save prices
 
-Stage 5 needs daily prices, and Massive's free plan only goes back two years. This saves them before the oldest days disappear. It takes about 1 hour 45 minutes, and you can stop and continue at any time.
+The exit game uses daily prices to show a stock's real worst days, and stage 5 will need them too. Massive's free plan only goes back two years. This saves them before the oldest days disappear. It takes about 1 hour 45 minutes, and you can stop and continue at any time.
 
 ```bash
 python save_prices.py
@@ -333,7 +350,8 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `library.py` | Collects documents and searches them |
 | `explain.py` | Asks the AI and checks every sentence |
 | `letters/` | Your fund letters, never uploaded |
-| `save_prices.py` | Saves daily prices for stage 5 |
+| `save_prices.py` | Saves two years of daily prices |
+| `prices.py` | Finds each stock's worst days and wildest month |
 | `app.py` | Serves the web app |
 | `web/src/` | The web app's React code |
 | `web/dist/` | The finished build that `app.py` serves |

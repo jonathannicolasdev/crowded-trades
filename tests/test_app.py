@@ -21,6 +21,7 @@ def client(tmp_path, monkeypatch):
                   volume=[("AAA", "CS", 50), ("BBB", "CS", 40)], tickers=[(A, "AAA", 10), (B, "BBB", 10)])
     monkeypatch.setattr(web, "open_all", lambda: db)
     monkeypatch.setattr(web, "MIN_FUNDS", 1)
+    monkeypatch.setattr(web.prices, "PRICES_DB", tmp_path / "no-prices.duckdb")
     with TestClient(web.app) as client:
         yield client
 

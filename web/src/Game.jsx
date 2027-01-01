@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { days, percent, shortFund } from "./format.js";
+import { day, days, percent, shortFund } from "./format.js";
+import Shock from "./Shock.jsx";
+import { useJson } from "./useJson.js";
 
 const DEFAULTS = { gain: 3, cost: 0.5, strength: 1, spread: 50 };
 const SLIDERS = [
@@ -9,23 +11,8 @@ const SLIDERS = [
   ["spread", "How much funds disagree on the gain", 0, 100, 10, (v) => (v === 0 ? "not at all" : `±${v}%`)],
 ];
 const LISTED = 12;
+const month = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function useJson(url) {
-  const [state, setState] = useState({ data: null, failed: false });
-  useEffect(() => {
-    if (!url) return;
-    const stop = new AbortController();
-    const wait = setTimeout(() => {
-      fetch(url, { signal: stop.signal })
-        .then((r) => (r.ok ? r.json() : Promise.reject()))
-        .then((data) => setState({ data, failed: false }))
-        .catch((e) => e?.name !== "AbortError" && setState({ data: null, failed: true }));
-    }, 80); // a short pause, so dragging a slider doesn't ask for every value on the way
-    return () => { clearTimeout(wait); stop.abort(); };
-  }, [url]);
-  return state;
-}
 
 const W = 640, H = 270, L = 50, R = 104, T = 14, B = 44;
 
@@ -67,14 +54,16 @@ function Chart({ game }) {
   );
 }
 
-export default function Game({ stocks, focused, open, first }) {
+export default function Game({ stocks, focused, open, first, quarter }) {
   const [rules, setRules] = useState(DEFAULTS);
   const [picked, setPicked] = useState(first);
   const [start, setStart] = useState(null); // null = the biggest owner
   const [all, setAll] = useState(false);
+  const [view, setView] = useState("leave"); // leave, or shock
+  const [market, setMarket] = useState("calm");
   const listed = stocks.slice(0, LISTED);
   const stock = stocks.find((s) => s.cusip === picked) ?? listed[0];
-  const query = useMemo(() => new URLSearchParams({ ...rules, focused }).toString(), [rules, focused]);
+  const query = useMemo(() => new URLSearchParams({ ...rules, focused, market }).toString(), [rules, focused, market]);
   const chosen = start == null ? "" : start.length ? start.map((f) => `&start=${encodeURIComponent(f)}`).join("") : "&start=";
   const { data: game, failed } = useJson(stock && `/api/game/${stock.cusip}?${query}${chosen}`);
   const { data: board } = useJson(`/api/games?${query}`);
@@ -105,23 +94,31 @@ export default function Game({ stocks, focused, open, first }) {
           </ol>
           <h2>2. Set the assumptions</h2>
           <div className="sliders">
-            {SLIDERS.map(([key, label, min, max, step, show]) => (
+            {view === "leave" && <fieldset className="switch"><legend>What kind of market is it?</legend>
+              {[["calm", "Calm"], ["rough", "Rough"]].map(([k, label]) => <button key={k} type="button" aria-pressed={market === k} onClick={() => setMarket(k)}>{label}</button>)}
+            </fieldset>}
+            {SLIDERS.filter(([key]) => view === "leave" || key === "strength").map(([key, label, min, max, step, show]) => (
               <label key={key}><span>{label}<b>{show(rules[key])}</b></span>
                 <input type="range" min={min} max={max} step={step} value={rules[key]} onChange={(e) => setRules({ ...rules, [key]: Number(e.target.value) })} /></label>
             ))}
-            <button className="link" onClick={() => setRules(DEFAULTS)}>Back to the starting values</button>
-            <p className="hint">These are guesses, not facts. No filing says what a fund expects.</p>
+            <button className="link" onClick={() => { setRules(DEFAULTS); setMarket("calm"); }}>Back to the starting values</button>
+            <p className="hint">These are guesses, not facts. No filing says what a fund expects or when it must sell.</p>
           </div>
         </section>
 
         <article className="story" aria-live="polite">
+          <div className="views" role="group" aria-label="What happens?">
+            <button aria-pressed={view === "leave"} onClick={() => setView("leave")}>The funds leave</button>
+            <button aria-pressed={view === "shock"} onClick={() => setView("shock")}>Bad news hits</button>
+          </div>
           <p className="sub">{stock.ticker} · {stock.name}</p>
+          {view === "shock" ? <Shock key={stock.cusip} stock={stock} focused={focused} strength={rules.strength} quarter={quarter} /> : <>
           {failed && <p role="alert">There isn't enough price data to play this one. Pick another stock.</p>}
           {!ready && !failed && <p>Working it out…</p>}
           {ready && !failed && <>
-            <h2>If all {game.owners.length} funds sold, the price might fall about <em className="exit">{percent(game.full_drop)}</em></h2>
+            <h2>If all {game.owners.length} funds sold, that alone could push the price down about <em className="exit">{percent(game.full_drop)}</em></h2>
             <p className="answer">{game.tip == null
-              ? <><b>That alone wouldn't be a good reason to leave.</b> Staying still works out better in this example.</>
+              ? <><b>Their selling wouldn't be a good reason to leave.</b> Staying still works out better in this example.</>
               : <><b>That could be a reason to leave early.</b> Once {game.tip < 0.01 ? "under 1%" : `about ${percent(game.tip, 0)}`} of their stock is sold, leaving works out better in this example.</>}</p>
 
             <ol className="steps">
@@ -132,7 +129,10 @@ export default function Game({ stocks, focused, open, first }) {
               </li>
               <li>
                 <h3>What would that do to the price?</h3>
-                <p>Push it down about <b>{percent(game.full_drop)}</b>. The price moves about {percent(game.move)} on a normal day anyway, so this is {" "}
+                <p>Push it down about <b>{percent(game.full_drop)}</b>. {market === "calm"
+                  ? <>In a calm month like {month(quarter)}, the price moves about {percent(game.move)} on a normal day, so this is </>
+                  : game.moves.first ? <>In its roughest month, {day(game.moves.first)} to {day(game.moves.last)}, the price moved about {percent(game.move)} on a normal day, so this is </>
+                    : <>In a rough market we assume it moves {percent(game.move)} on a normal day, twice as much as in {month(quarter)}, so this is </>}
                   {game.full_drop <= game.move ? "no bigger than a normal day" : `like ${(game.full_drop / game.move).toFixed(1)} normal days at once, all downward`}.</p>
               </li>
               <li>
@@ -146,7 +146,8 @@ export default function Game({ stocks, focused, open, first }) {
                   : <>It depends on the gain you assumed: staying only wins if a fund expects <b>more than {percent(game.needed_gain)}</b>.</>}</p>
               </li>
             </ol>
-            <p className="caution"><b>This isn't advice to keep or sell.</b> It only looks at these funds leaving. A stock can fall for many other reasons, such as bad results or a falling market, and none of them are in here.</p>
+            <p className="caution"><b>This isn't how far the stock can fall, and it isn't advice.</b> It only counts these funds selling. Bad results or a falling market can push it down much more.{" "}
+              <button className="link" onClick={() => setView("shock")}>See what happens when bad news hits</button></p>
 
             <h3 className="step">The same thing, step by step</h3>
             <p>Read it from left to right, as more and more of their stock is sold. {game.tip == null
@@ -189,6 +190,7 @@ export default function Game({ stocks, focused, open, first }) {
                   be right to sell, and the price would fall about {percent(game.worst_drop)}. Same stock, same facts, two very different endings. That is why crowding matters.</>}
             </p>
             <button className="main" onClick={() => open({ stock: stock.cusip })}>See every owner and the filings</button>
+          </>}
           </>}
         </article>
       </div>

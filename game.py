@@ -141,6 +141,32 @@ def full_game(owners: list[Owner], start: set[str], adv: float, move: float, rul
     }
 
 
+def loss_limits(owners: list[Owner], limit: float) -> dict[str, float]:
+    """How far the price can fall before each fund must sell. The average is the limit you choose.
+
+    Limits run from half to one and a half times that. Funds with more of their money in the stock reach theirs first,
+    because the same fall costs them more. Nothing in a filing tells us the real limits.
+    """
+    order = sorted(owners, key=lambda o: (-o.weight, o.fund))
+    last = len(order) - 1
+    return {o.fund: limit * (0.5 + i / last if last else 1) for i, o in enumerate(order)}
+
+
+def shock(owners: list[Owner], adv: float, move: float, rules: Assumptions, news: float, limit: float) -> dict:
+    """Bad news hits. Funds past their loss limit must sell, which pushes the price lower and can force the next ones."""
+    limits = loss_limits(owners, limit)
+    forced: list[dict] = []
+    selling: set[str] = set()
+    total = news
+    while joining := sorted((o.fund for o in owners if o.fund not in selling and limits[o.fund] <= total + 1e-12), key=lambda f: (limits[f], f)):
+        selling |= set(joining)
+        drop = price_drop(sum(o.shares for o in owners if o.fund in selling), adv, move, rules)
+        total = 1 - (1 - news) * (1 - drop)  # the second fall starts from the lower price
+        forced.append({"funds": joining, "total": total})
+    return {"news": news, "limit": limit, "total": total, "crowd": total - news, "rounds": forced, "forced": len(selling),
+            "owners": len(owners), "holding": [f for f in limits if f not in selling], "move": move}
+
+
 def percent(value: float | None, digits: int = 0) -> str:
     return "never" if value is None else f"{value * 100:.{digits}f}%"
 

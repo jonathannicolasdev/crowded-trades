@@ -10,7 +10,7 @@ import threading
 import webbrowser
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -21,10 +21,11 @@ from pydantic import BaseModel, Field
 
 import explain
 import library
+import prices
 from common import ROOT, open_all
 from crowd import quarters
 from download import friendly_errors, web_client
-from game import Assumptions, Owner, full_game, summary
+from game import Assumptions, Owner, full_game, shock, summary
 from market import key
 
 PORT = 8010
@@ -114,7 +115,7 @@ def load() -> dict:
     db.close()
     return {
         "board": {"quarter": quarter, "previous": before, "min_funds": MIN_FUNDS, "pace": PACE, "left_out": left_out, "funds": funds, "stocks": stocks},
-        "held": held, "owners": owners, "options": options, "holdings": holdings, "filings": filings,
+        "held": held, "rough": prices.rough_months(), "owners": owners, "options": options, "holdings": holdings, "filings": filings,
         "stocks": {stock["cusip"]: stock for stock in stocks}, "funds": {fund["fund"]: fund for fund in funds},
     }
 
@@ -164,19 +165,42 @@ def players(cusip: str, focused: bool) -> list[Owner]:
             if o["shares"] and not (focused and o["style"] in ("multi-manager", "quant"))]
 
 
+ROUGH = 2  # without saved prices, a rough market is assumed to move this many times as much
+
+
+def moves(stock: dict) -> dict:
+    """How much the stock moves on a normal day, in the quarter's last month and in a rough one."""
+    calm, real = stock["daily_move"], data["rough"].get(key(stock["ticker"] or ""))
+    if real:
+        return {"calm": calm, "rough": max(real[0], calm), "first": real[1], "last": real[2]}
+    return {"calm": calm, "rough": calm * ROUGH, "first": None, "last": None}
+
+
 @app.get("/api/game/{cusip}")
-def game(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False,
+def game(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False, market: Literal["calm", "rough"] = "calm",
          start: Annotated[list[str] | None, Query()] = None) -> dict:
     stock = data["stocks"].get(cusip)
     owners = stock and players(cusip, focused)
     if not owners or not stock["daily_move"]:
         raise HTTPException(404, "There isn't enough data to play this one.")
     first = {max(owners, key=lambda o: (o.shares, o.fund)).fund} if start is None else set(start)
-    return {"cusip": cusip, "cost": rules.cost, **full_game(owners, first, stock["adv"], stock["daily_move"], rules)}
+    return {"cusip": cusip, "cost": rules.cost, "moves": moves(stock), **full_game(owners, first, stock["adv"], moves(stock)[market], rules)}
+
+
+@app.get("/api/shock/{cusip}")
+def bad_news(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False,
+             news: Annotated[float, Query(ge=0, le=90)] = 10, limit: Annotated[float, Query(ge=1, le=90)] = 15) -> dict:
+    """Bad news makes the price fall. Which funds are forced to sell, and how much do they add? Days like that are rough ones."""
+    stock = data["stocks"].get(cusip)
+    owners = stock and players(cusip, focused)
+    if not owners or not stock["daily_move"]:
+        raise HTTPException(404, "There isn't enough data to play this one.")
+    return {"cusip": cusip, "moves": moves(stock), "history": prices.worst_days(key(stock["ticker"] or "")),
+            **shock(owners, stock["adv"], moves(stock)["rough"], rules, news / 100, limit / 100)}
 
 
 @app.get("/api/games")
-def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False) -> list[dict]:
+def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False, market: Literal["calm", "rough"] = "calm") -> list[dict]:
     """The 50 most crowded stocks, easiest to tip first."""
     def place(stock: dict) -> int | None:
         return (stock["focused"] and stock["focused"]["place"]) if focused else stock["place"]
@@ -185,7 +209,7 @@ def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = F
     found = []
     for stock in ranked:
         owners = players(stock["cusip"], focused)
-        found.append({"cusip": stock["cusip"], "owners": len(owners), **summary(owners, stock["adv"], stock["daily_move"], rules)})
+        found.append({"cusip": stock["cusip"], "owners": len(owners), **summary(owners, stock["adv"], moves(stock)[market], rules)})
     return sorted(found, key=lambda g: (g["tip"] is None, g["tip"] or 0, -g["full_drop"]))
 
 

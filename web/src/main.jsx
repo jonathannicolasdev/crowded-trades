@@ -106,7 +106,7 @@ function App() {
         )}
         {tab === "matrix" && <Matrix stocks={shown} total={stocks.length} funds={funds} open={setOpen} searching={!!search.trim()} />}
         {tab === "changes" && <Changes stocks={shown} previous={board.previous} open={setOpen} />}
-        {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} first={played} />}
+        {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} first={played} quarter={board.quarter} />}
         {tab === "look" && <Look board={board} pace={pace} picked={asked} setPicked={setAsked} open={setOpen}
           play={(cusip) => { setFocused(false); setSearch(""); setPlayed(cusip); setTab("game"); window.scrollTo(0, 0); }} />}
         {tab === "funds" && <Funds funds={funds} open={setOpen} />}
