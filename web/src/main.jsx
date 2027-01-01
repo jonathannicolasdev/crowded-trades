@@ -4,6 +4,7 @@ import Summary from "./Summary.jsx";
 import Matrix from "./Matrix.jsx";
 import Pace from "./Pace.jsx";
 import Game from "./Game.jsx";
+import PastTest from "./PastTest.jsx";
 import Look from "./Look.jsx";
 import Changes from "./Changes.jsx";
 import Funds from "./Funds.jsx";
@@ -11,7 +12,7 @@ import Details from "./Details.jsx";
 import { BROAD, STYLES, day, niceName, whole } from "./format.js";
 import "./style.css";
 
-const TABS = { summary: "Summary", look: "Look up a stock", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game" };
+const TABS = { summary: "Summary", look: "Look up a stock", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game", past: "Past test" };
 
 function App() {
   const [board, setBoard] = useState(null);
@@ -86,11 +87,11 @@ function App() {
               <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)}>{name}</button>
             ))}
           </nav>
-          {tab !== "funds" && tab !== "look" && (
+          {tab !== "funds" && tab !== "look" && tab !== "past" && (
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="Find a company or ticker" aria-label="Find a company or ticker" />
           )}
-          {tab !== "look" && <label className="check">
+          {tab !== "look" && tab !== "past" && <label className="check">
             <input type="checkbox" checked={focused} onChange={(e) => setFocused(e.target.checked)} />
             Hide funds that own a bit of everything
           </label>}
@@ -109,6 +110,7 @@ function App() {
         {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} first={played} quarter={board.quarter} />}
         {tab === "look" && <Look board={board} pace={pace} picked={asked} setPicked={setAsked} open={setOpen}
           play={(cusip) => { setFocused(false); setSearch(""); setPlayed(cusip); setTab("game"); window.scrollTo(0, 0); }} />}
+        {tab === "past" && <PastTest />}
         {tab === "funds" && <Funds funds={funds} open={setOpen} />}
       </main>
       <footer className="wrap">

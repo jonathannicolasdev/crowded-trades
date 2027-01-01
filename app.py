@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import backtest
 import explain
 import library
 import prices
@@ -197,6 +198,14 @@ def bad_news(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], fo
         raise HTTPException(404, "There isn't enough data to play this one.")
     return {"cusip": cusip, "moves": moves(stock), "history": prices.worst_days(key(stock["ticker"] or "")),
             **shock(owners, stock["adv"], moves(stock)["rough"], rules, news / 100, limit / 100)}
+
+
+@app.get("/api/backtest")
+def past_test() -> dict:
+    """The saved result of python backtest.py, or what is still missing."""
+    if backtest.RESULT.exists():
+        return {"result": json.loads(backtest.RESULT.read_text()), "missing": []}
+    return {"result": None, "missing": backtest.missing()}
 
 
 @app.get("/api/games")

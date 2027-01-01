@@ -25,7 +25,7 @@ This project reads the SEC's free 13F filings, ranks stocks by how crowded they 
 | 2 | Rank stocks by crowding, and explore the result in a web app | ✅ Built |
 | 3 | Exit game: when does holding stop being the best choice? | ✅ Built |
 | 4 | Explain why funds own a stock, using AI that cites its sources | ✅ Built |
-| 5 | Test on the past: did crowded stocks fall more? | Planned |
+| 5 | Test on the past: did crowded stocks fall more? | ✅ Built |
 
 ## 🧩 How it works
 
@@ -292,6 +292,38 @@ The exit game uses daily prices to show a stock's real worst days, and stage 5 w
 python save_prices.py
 ```
 
+## 🧪 The past test
+
+Did crowded stocks really fall more when the market dropped? This checks it on two years of real prices, and shows the answer even if it is "no".
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/past-dark.png">
+  <img src="docs/past-light.png" alt="The Past test page: a short answer, the gap between crowded and similar stocks on bad days, and how both groups did in each market drop">
+</picture>
+
+**The picture uses simulated data, so its answer is not the real one.** Run the test to get yours.
+
+It needs the saved prices above and two years of filings (9 files, each roughly 100 MB):
+
+```bash
+export SEC_EMAIL="you@example.com"
+python download.py --sets 9
+python build.py
+python backtest.py
+```
+
+**How it works**
+
+1. Each quarter, it waits until the funds have filed, then ranks the stocks using **only what was public that day**.
+2. The top 10% count as crowded. Each is matched with up to 3 stocks that aren't crowded but moved with the same industry, and had a similar size, sensitivity to the market, daily wobble and recent run.
+3. It compares both groups on bad days (the market falls 1.5% or more) and in each drop of 5% or more from a high.
+
+**The answer follows a rule.** It says "yes" only if chance is an unlikely explanation for the gap on bad days, **and** crowded stocks did worse in most of the bigger drops. These choices were fixed before seeing a real result. Five other versions are shown too, so you can see if the answer depends on them.
+
+**How we know the test works:** on 60 simulated markets without a crowding effect, it wrongly said "yes" twice. When a real effect was built in, it found it in 13 of 15.
+
+**Limits:** two years hold only a few drops. The funds were picked today, so they are ones that did well enough to still be here. Industries are guessed from how a stock moved, and dividends aren't counted.
+
 ## 📝 How filings are handled
 
 | Situation | What the code does |
@@ -351,6 +383,7 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `explain.py` | Asks the AI and checks every sentence |
 | `letters/` | Your fund letters, never uploaded |
 | `save_prices.py` | Saves two years of daily prices |
+| `backtest.py`, `backtest.sql` | The past test |
 | `prices.py` | Finds each stock's worst days and wildest month |
 | `app.py` | Serves the web app |
 | `web/src/` | The web app's React code |
