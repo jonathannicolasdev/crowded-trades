@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 import backtest
 import explain
+import figures
 import library
 import prices
 from common import ROOT, open_all
@@ -324,9 +325,9 @@ def company(ticker: str) -> dict:
     owners = [{"fund": o["fund"], "weight": o["weight"], "filed": o["last_filed"]} for o in data["owners"].get(found["id"], []) if o["shares"]]
     try:
         documents = [{k: d[k] for k in ("form", "filed", "fund", "url")} for d in library.documents(cusip=found["id"])]
-        return {**found, "owners": owners, "documents": documents, "problem": None}
+        return {**found, "owners": owners, "documents": documents, "figures": figures.load(found["id"]), "model": explain.model(), "problem": None}
     except explain.PROBLEMS as problem:
-        return {**found, "owners": owners, "documents": [], "problem": explain.message(problem)}
+        return {**found, "owners": owners, "documents": [], "figures": figures.load(found["id"]), "model": None, "problem": explain.message(problem)}
 
 
 @app.post("/api/company/{ticker}/documents")
@@ -351,7 +352,7 @@ def why(ticker: str) -> StreamingResponse:
         try:
             owners = [o["fund"] for o in data["owners"].get(found["id"], []) if o["shares"]]
             letters = [d["document"] for d in library.documents(kind="letter")]
-            known = (found["id"], *sorted(d["document"] for d in library.documents(cusip=found["id"])), *sorted(letters))
+            known = (found["id"], explain.model(), *sorted(d["document"] for d in library.documents(cusip=found["id"])), *sorted(letters))
             if known not in answers:  # asking the AI takes a while, so each answer is kept until the library changes
                 parts = []
                 for part in explain.explain(found["id"], found["ticker"], owners):

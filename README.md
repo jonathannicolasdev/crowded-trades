@@ -271,6 +271,10 @@ A filing says what a fund owns, never why. So this page collects documents, find
 
 Most funds never explain a purchase in public. When nothing from the funds is found, the page says their reasons aren't known, and the AI isn't asked to guess.
 
+**The business in numbers** shows sales and profit for up to four years, and the newest quarter next to the same one a year earlier. Code reads them from the [SEC's own data](https://www.sec.gov/search-filings/edgar-application-programming-interfaces). The AI never touches them.
+
+**The AI only reads the chapters that matter.** Each question gets its own part of the report: the business description, the risks, or management's view of the latest results. Accounting notes are left out.
+
 **What stops the AI from making things up?** Code checks each sentence and removes it if it has no source, contains a number, or shares too few words with the passage it cites. The page shows how many were removed. These checks catch many mistakes, **not all**, so open the sources.
 
 <details>
@@ -288,7 +292,9 @@ python library.py --top 12
 
 **To add fund letters,** put PDF or text files in `letters/`, named with the fund and the date, like `Greenlight 2026-10-20.pdf`. Then run `python library.py --letters`. Git ignores them, because letters usually belong to the fund.
 
-**Limits:** only Schedule 13Ds from the last two years are read. Foreign companies file yearly reports but no 10-Q, so their information can be older.
+**To try a bigger model,** download it with `ollama pull qwen3.5:9b`. The app uses it as soon as it's there. It is about 7 GB, slower, and needs more memory. To choose any other model, start the app with `AI_MODEL="name" python app.py`.
+
+**Limits:** some reports have no clear chapters, and then the whole report is searched. A few companies have no sales figures in the SEC's data. Only Schedule 13Ds from the last two years are read. Foreign companies file yearly reports but no 10-Q, so their information can be older.
 
 </details>
 
@@ -373,6 +379,7 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `crowd.py` | Shows the ranking, or one stock |
 | `game.py` | Rules of the exit game |
 | `library.py` | Collects documents and searches them |
+| `figures.py` | Reads a company's sales and profit from SEC data |
 | `explain.py` | Asks the AI and checks every sentence |
 | `letters/` | Your fund letters, never uploaded |
 | `save_prices.py` | Saves two years of daily prices |

@@ -12,6 +12,7 @@ from qdrant_client.models import Distance, VectorParams
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import explain  # noqa: E402
+import figures  # noqa: E402
 import library  # noqa: E402
 import save_prices  # noqa: E402
 
@@ -38,6 +39,7 @@ def shelf(monkeypatch, tmp_path):
     monkeypatch.setattr(library, "embed", fake_embed)
     monkeypatch.setattr(library, "COMPANIES", tmp_path / "companies.json")
     monkeypatch.setattr(library.time, "sleep", lambda _: None)
+    monkeypatch.setattr(figures, "FOLDER", tmp_path / "figures")
     return client
 
 
@@ -75,6 +77,8 @@ def test_collecting_one_stock(shelf):
             return httpx.Response(200, json={"0": {"cik_str": 99, "ticker": "BRK-B", "title": "Berkshire"}})
         if "submissions" in url:
             return httpx.Response(200, json={"filings": {"recent": table}})
+        if "companyfacts" in url:
+            return httpx.Response(404)
         return httpx.Response(200, content=THIRTEEN_D) if "primary_doc" in url else httpx.Response(200, text=f"<p>{TEXT}</p>")
 
     sec = library.Sec(httpx.Client(transport=httpx.MockTransport(answer)))
@@ -153,9 +157,9 @@ def test_a_whole_explanation(shelf):
         return "The marketplace connects buyers and sellers in Southeast Asia [1]. It made 9 billion dollars [1]."
 
     parts = list(explain.explain("C1", "SE", ["Fund Seven"], ai))
-    assert [p["section"] for p in parts] == ["funds", "business", "appeal", "risks"]
-    assert parts[0]["found"] == 0 and len(asked) == 3  # nothing from the funds, so the AI isn't asked to guess
-    assert [p["section"] for p in explain.explain("C1", "SE", [], ai)] == ["business", "appeal", "risks"]  # nobody owns it
+    assert [p["section"] for p in parts] == ["funds", "business", "now", "appeal", "risks"]
+    assert parts[0]["found"] == 0 and len(asked) == 4  # nothing from the funds, so the AI isn't asked to guess
+    assert [p["section"] for p in explain.explain("C1", "SE", [], ai)] == ["business", "now", "appeal", "risks"]  # nobody owns it
     assert parts[1]["sentences"][0]["sources"] == [1] and parts[1]["removed"] == {"number": 1}
     assert parts[1]["sources"][0]["filed"] == "2026-04-20"
     assert parts[2]["sources"] == [] and parts[2]["sentences"][0]["sources"] == [1]  # the same passage keeps its number
@@ -185,3 +189,72 @@ def test_a_newer_report_replaces_the_old_one(shelf):
     library.collect(library.Sec(httpx.Client(transport=web)), "C1", "SE", {})
     assert [d["document"] for d in library.documents(cusip="C1")] == ["NEW"]
     assert library.ready() == {"C1": 1}
+
+
+def report(topic):
+    return "".join(f"<p>{topic} {n}: the group sells {topic} connectors to makers of phones, cars and aircraft in many countries, and customers keep asking for more of them.</p>"
+                   for n in ["alpha", "beta", "gamma", "delta", "omega", "sigma"])
+
+
+ANNUAL = f"""<table><tr><td><p>Item 1.</p></td><td><p>Business</p></td><td>2</td></tr><tr><td>Item 1A.</td><td>Risk Factors</td><td>12</td></tr><tr><td>Item 7.</td><td>Results</td></tr></table>
+<p>PART I</p><p>Item 1. Business</p>{report("business")}<p>Item 1. Business (continued)</p>{report("market")}<p>For more, read Item 1A. Risk Factors herein.</p>{report("rival")}
+<p><b>Item&nbsp;1A.</b> Risk Factors</p>{report("danger")}{report("threat")}<p>Item 1B. Unresolved Staff Comments</p><p>None</p>
+<p>ITEM 7. MANAGEMENT'S DISCUSSION</p>{report("results")}{report("growth")}<p>The group recognizes revenue when it transfers control of the goods to the customer, as the contract with that customer says it should.</p>
+<p>Item 8. Financial Statements</p>{report("accounting")}{report("lease")}"""
+
+
+def test_a_report_is_split_into_its_chapters(shelf):
+    text = library.html_text(ANNUAL)
+    found = library.chapters(text, "10-K")
+    assert set(found) == {"business", "risks", "results"}  # the table of contents has the same headings
+    assert "market" in found["business"] and "rival" in found["business"] and "danger" not in found["business"]
+    library.add(company(form="10-K"), text)
+    kept = library.everything(cusip="C1")
+    assert {p["chapter"] for p in kept} == {"business", "risks", "results"}
+    assert not any("accounting" in p["text"] or "transfers control" in p["text"] for p in kept)
+    assert library.chapters(f"Item 1A of this report\n\n{TEXT}", "10-K") == {} == library.chapters(text, "424B4")
+
+
+def test_each_question_gets_its_own_chapter(shelf):
+    library.add(company(form="10-K"), library.html_text(ANNUAL))
+    seen = []
+    list(explain.explain("C1", "SE", [], lambda question, sources: seen.append({s["chapter"] for s in sources}) or "NOT FOUND"))
+    assert seen == [{"business"}, {"results"}, {"business"}, {"risks"}]
+
+
+def fact(start, end, value, filed, form="10-K"):
+    return {"start": start, "end": end, "val": value, "filed": filed, "accn": "0001104659-26-013549", "form": form}
+
+
+def test_sales_and_profit_come_from_the_companys_figures(monkeypatch, tmp_path):
+    """Amphenol's real numbers, as the SEC publishes them."""
+    monkeypatch.setattr(figures, "FOLDER", tmp_path)
+    old = [fact("2017-01-01", "2017-12-31", 7_011_300_000, "2018-02-21")]
+    sales = [fact("2024-01-01", "2024-12-31", 15_000_000_000, "2025-02-07"), fact("2024-01-01", "2024-12-31", 15_222_700_000, "2026-02-11"),  # as if corrected later
+             fact("2025-01-01", "2025-12-31", 23_094_700_000, "2026-02-11"), fact("2025-01-01", "2025-09-30", 16_656_000_000, "2025-10-24", "10-Q"),
+             fact("2025-07-01", "2025-09-30", 6_194_400_000, "2025-10-24", "10-Q"), fact("2026-07-01", "2026-09-30", 10_229_700_000, "2026-10-30", "10-Q")]
+    profit = [fact("2025-01-01", "2025-12-31", 4_270_300_000, "2026-02-11"), fact("2025-01-01", "2025-12-31", 4_270_000_000, "2026-04-08", "DEF 14A")]
+    facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": old}}, "NetIncomeLoss": {"units": {"USD": profit}},
+                                   "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": sales}}}}}
+    found = figures.save("C1", facts, 820313)
+    assert [y["sales"] for y in found["years"]] == [15_222_700_000, 23_094_700_000]  # the label that stopped in 2017 is not mixed in
+    assert found["years"][-1]["profit"] == 4_270_300_000  # not the rounded copy in the proxy statement
+    assert found["words"] == ["In the year to December 2025, it sold $23.1 billion, 52% more than the year before.", "It kept about $18 of every $100 it sold as profit.",
+                              "In the newest quarter, to September 2026, sales were 65% higher than a year earlier."]
+    assert found["years"][-1]["filed"] == "2026-02-11" and found["quarter"]["url"].endswith("/820313/000110465926013549/0001104659-26-013549-index.htm")
+    assert figures.save("C1", None, 99) is None and figures.load("C1") is None
+
+
+def test_figures_in_another_currency_and_losses():
+    facts = {"facts": {"ifrs-full": {"Revenue": {"units": {"TWD": [fact("2025-01-01", "2025-12-31", 2e12, "2026-04-01", "20-F")]}},
+                                     "ProfitLoss": {"units": {"TWD": [fact("2025-01-01", "2025-12-31", -1e11, "2026-04-01", "20-F")]}}}}}
+    found = figures.summarise(facts)
+    assert figures.in_words(found) == ["In the year to December 2025, it sold 2,000 billion TWD.", "It made a loss of about 5 of every 100 it sold."]
+    assert figures.summarise({"facts": {}}) is None
+
+
+def test_the_bigger_model_is_used_when_you_have_it(monkeypatch):
+    monkeypatch.setattr(explain, "AI_MODEL", "")
+    for have, expected in ((["qwen3.5:4b", "qwen3.5:9b"], "qwen3.5:9b"), (["qwen3.5:4b"], "qwen3.5:4b"), ([], "qwen3.5:4b")):
+        monkeypatch.setattr(explain.httpx, "get", lambda *a, **k: httpx.Response(200, json={"models": [{"name": n} for n in have]}))
+        assert explain.model() == expected

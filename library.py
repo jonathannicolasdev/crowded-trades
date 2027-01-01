@@ -28,11 +28,13 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
+import figures
 from common import DB, ROOT, open_all
 from download import friendly_errors, web_client
 from market import key
 
-COLLECTION = "crowded_trades"  # separate from your notes
+COLLECTION = "crowded_trades_chapters"  # separate from your notes
+OLD_COLLECTION = "crowded_trades"  # from before reports were split into chapters
 MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 LETTERS = ROOT / "letters"
 COMPANIES = DB.parent / "company_tickers.json"  # the SEC's list of companies, kept for a week
@@ -119,6 +121,31 @@ def passages(text: str) -> list[str]:
     return list(dict.fromkeys(p for p in result if is_prose(p)))
 
 
+# The parts of a report that are worth explaining. The rest is mostly accounting notes and legal text.
+CHAPTERS = {
+    "10-K": {"1": "business", "1A": "risks", "7": "results"},
+    "20-F": {"3": "risks", "4": "business", "5": "results"},
+    "10-Q": {"2": "results", "1A": "risks"},
+}
+HEADING = re.compile(r"^[ \t\xa0]*(?:part[ \xa0]+i+[,.\s\xa0]+)?item[\s\xa0]+(\d{1,2}[a-d]?)\b(?=[\s\xa0]*[.:\-–—]|[\s\xa0]*\n|[\s\xa0]+(?-i:[A-Z]))", re.I | re.M)
+ACCOUNTING = re.compile(r"performance obligation|revenue is recognized|recognizes? revenue|ASC \d|ASU \d|Accounting Standards|critical accounting|fair value (measurement|hierarchy)|deferred tax|"
+                        r"forward-looking statements|incorporated (herein )?by reference", re.I)
+
+
+def chapters(text: str, form: str) -> dict[str, str]:
+    """{chapter: its text}. Headings also appear in the table of contents and at the top of pages,
+    so the longest stretch under each heading is taken."""
+    wanted = CHAPTERS.get(form.removesuffix("/A"), {})
+    marks = [(m.start(), m[1].upper()) for m in HEADING.finditer(text)]
+    joined = [mark for i, mark in enumerate(marks) if not i or marks[i - 1][1] != mark[1]]  # "Item 1A (continued)"
+    found: dict[str, str] = {}
+    for (start, item), (end, _) in zip(joined, [*joined[1:], (len(text), "")]):
+        name = wanted.get(item)
+        if name and end - start > len(found.get(name, "")):
+            found[name] = text[start:end]
+    return {name: part for name, part in found.items() if len(part) > 1500}
+
+
 def read_13d(xml: bytes) -> tuple[set[str], str]:
     """Who filed it (their CIKs), and the purpose they gave."""
     people, purpose = set(), []
@@ -159,9 +186,11 @@ def qdrant():
     from qdrant_client.models import Distance, PayloadSchemaType, VectorParams
     client = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"), timeout=30)
     try:
+        if client.collection_exists(OLD_COLLECTION):
+            client.delete_collection(OLD_COLLECTION)  # every report is fetched again when you ask for it
         if not client.collection_exists(COLLECTION):
             client.create_collection(COLLECTION, vectors_config=VectorParams(size=384, distance=Distance.COSINE))
-        for field in ("cusip", "kind", "document", "fund"):
+        for field in ("cusip", "kind", "document", "fund", "chapter"):
             client.create_payload_index(COLLECTION, field, PayloadSchemaType.KEYWORD, wait=True)
     except Exception:
         raise LibraryError("Qdrant isn't running. Open Docker Desktop, then in your vector-search-qdrant folder run: docker compose up -d qdrant")
@@ -179,15 +208,17 @@ def remove(document: str) -> None:
 
 
 def add(details: dict, text: str) -> int:
-    """Store one document. Adding it again replaces it."""
+    """Store one document. Adding it again replaces it. Of a company's report, only the useful chapters are kept."""
     from qdrant_client.models import PointStruct
-    found = passages(text)
-    if not found:
+    parts = chapters(text, details["form"]) if details["kind"] == "company" else {}
+    labelled = [(name, p) for name, part in (parts or {"": text}).items() for p in passages(part) if not (parts and ACCOUNTING.search(p))]
+    if not labelled:
         return 0
+    found = [p for _, p in labelled]
     client, vectors = qdrant(), embed(found)
     remove(details["document"])
-    points = [PointStruct(id=str(uuid5(NAMESPACE_URL, f"{details['document']}#{i}")), vector=v, payload={**details, "text": t, "order": i})
-              for i, (t, v) in enumerate(zip(found, vectors))]
+    points = [PointStruct(id=str(uuid5(NAMESPACE_URL, f"{details['document']}#{i}")), vector=v, payload={**details, "text": t, "chapter": name or None, "order": i})
+              for i, ((name, t), v) in enumerate(zip(labelled, vectors))]
     for start in range(0, len(points), 200):
         client.upsert(COLLECTION, points=points[start:start + 200], wait=True)
     return len(points)
@@ -287,6 +318,15 @@ def collect(sec: Sec, cusip: str | None, ticker: str, owners: dict[str, str]) ->
 
     def link(filing: dict, document: str) -> str:
         return ARCHIVE.format(cik=cik, folder=filing["accessionNumber"].replace("-", ""), document=document)
+
+    try:
+        facts = sec.get(figures.FACTS.format(cik=cik)).json()
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code != 404:  # some companies have no figures in this form
+            raise
+        facts = None
+    if found := figures.save(cusip, facts, cik):
+        lines.append(f"{ticker}: sales and profit up to {(found['quarter'] or found['years'][-1])['end']}")
 
     reports = company_reports(filings)
     for filing in reports:

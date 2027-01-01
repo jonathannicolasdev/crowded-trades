@@ -23,6 +23,28 @@ function Part({ part }) {
   );
 }
 
+// Read by code from the figures the company sent to the SEC. The AI never touches these.
+function Figures({ figures }) {
+  const { years, quarter, words } = figures;
+  const largest = Math.max(...years.map((y) => y.sales)), last = years.at(-1);
+  return (
+    <section className="figures">
+      <h3 className="step">The business in numbers</h3>
+      <p>{words.join(" ")}</p>
+      <table>
+        <thead><tr><th scope="col">Year to</th><th scope="col">Sales</th><th scope="col">Profit</th></tr></thead>
+        <tbody>{years.map((y) => (
+          <tr key={y.end}><th scope="row">{day(y.end)}</th>
+            <td><i style={{ width: `${Math.max(0, y.sales / largest) * 100}%` }} /><span>{y.sales_text}</span></td>
+            <td>{y.profit_text ?? "–"}</td></tr>
+        ))}</tbody>
+      </table>
+      <p className="hint">Reported by the company, not written by AI. Year: <a href={last.url} target="_blank" rel="noreferrer">{last.form} filed {day(last.filed)}</a>.
+        {quarter && <> Newest quarter: <a href={quarter.url} target="_blank" rel="noreferrer">{quarter.form} filed {day(quarter.filed)}</a>.</>}</p>
+    </section>
+  );
+}
+
 function EmailForm({ done, children }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState({ busy: false, problem: "" });
@@ -109,7 +131,7 @@ function Company({ ticker, board, pace, open, changed, play }) {
   const [parts, setParts] = useState([]);
   const [step, setStep] = useState("idle"); // idle, documents, email, reading, done
   const [problem, setProblem] = useState("");
-  const stop = useRef(null);
+  const stop = useRef(null), answer = useRef(null);
 
   const load = () => ask(`/api/company/${encodeURIComponent(ticker)}`).then((c) => { setCompany(c); return c; });
   useEffect(() => {
@@ -163,6 +185,8 @@ function Company({ ticker, board, pace, open, changed, play }) {
     <article className="story look">
       <p className="sub">{company.ticker}{stock ? ` · crowding rank ${whole(stock.place)} of ${whole(board.stocks.length)}` : ""}</p>
       <h2>{owners.length ? <><em>{owners.length} of {board.funds.length}</em> funds own {name}</> : <>None of the {board.funds.length} funds own {name}</>}</h2>
+      <p><button className="main" onClick={() => { if (step === "idle") explain(false); answer.current.scrollIntoView({ block: "start" }); }}>
+        {step === "idle" ? "Explain this company with AI" : busy ? "The AI is working. See it" : step === "email" ? "Enter your email to continue" : "Read the AI explanation"}</button></p>
       {stock ? <PlainWords stock={stock} board={board} pace={pace} play={play} /> : owners.length > 0 && <p>It has no crowding rank. That takes {board.min_funds} or more funds, a company stock rather than an ETF, and known trading volume.</p>}
       {owners.length > 0 && <>
         <h3 className="step">Who owns it</h3>
@@ -173,7 +197,9 @@ function Company({ ticker, board, pace, open, changed, play }) {
         {stock && <p><button className="link" onClick={() => open({ stock: stock.cusip })}>See every owner and the filings</button></p>}
       </>}
 
-      <h3 className="step">{owners.length ? `Why might ${one ? "it" : "they"} own it?` : "What is this company about?"}</h3>
+      {company.figures && <Figures figures={company.figures} />}
+
+      <h3 className="step" ref={answer}>{owners.length ? `Why might ${one ? "it" : "they"} own it?` : "What is this company about?"}</h3>
       {company.problem && <p className="problem" role="alert">{company.problem}</p>}
       {step === "idle" && <>
         <p><button className="main" onClick={() => explain(false)}>{problem || company.problem ? "Try again" : "Explain with AI"}</button></p>
@@ -181,7 +207,7 @@ function Company({ ticker, board, pace, open, changed, play }) {
       </>}
       {step === "email" && <EmailForm done={() => explain(true)}>The app needs to get this company's reports.</EmailForm>}
       {problem && <p className="problem" role="alert">{problem}</p>}
-      {parts.length > 0 && <p className="ai">Written by AI from the sources below. It can be wrong, so check them.</p>}
+      {parts.length > 0 && <p className="ai">Written by AI{company.model && ` (${company.model})`} from the sources below. It can be wrong, so check them.</p>}
       <div aria-live="polite">
         {step === "documents" && <p className="wait">Getting the newest reports from the SEC and reading them in…</p>}
         {parts.map((p) => <Part key={p.section} part={p} />)}
@@ -223,8 +249,8 @@ export default function Look({ board, pace, picked, setPicked, open, play }) {
         <h2>How to read this</h2>
         <ul>
           <li><b>Filings say what a fund owns, never why.</b> Only the part called "What the funds themselves say" is about their reasons. The rest is the company describing itself.</li>
-          <li><b>Companies present themselves well.</b> "What could attract an investor" is their own view.</li>
-          <li><b>The AI may not write numbers.</b> A sentence is removed if it has a number, has no source, or shares too few words with its source. Those checks catch many mistakes, not all.</li>
+          <li><b>Companies present themselves well.</b> "What could attract an investor" and "What is happening now" are their own view.</li>
+          <li><b>The AI may not write numbers.</b> Sales and profit are read by code from SEC data. A sentence is removed if it has a number, has no source, or shares too few words with its source. Those checks catch many mistakes, not all.</li>
           <li><b>Short positions are missing.</b> A fund may own a stock only to balance a bet against another one.</li>
         </ul>
       </div>
