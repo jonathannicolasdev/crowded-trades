@@ -97,3 +97,15 @@ def test_what_is_missing_comes_with_a_command(world, monkeypatch, tmp_path):
     monkeypatch.setattr(backtest, "MARKET_DB", tmp_path / "p.duckdb")
     assert backtest.missing() == [
         "Older filings are missing (2025-09-30). Run: python download.py --sets 3 and then: python build.py"]
+
+
+def test_one_stock_is_shown_as_it_was_then(monkeypatch, world):
+    stocks = [stock(f"{i:06d}100", score=1 - i / 20, key=f"K{i}", ticker=f"K{i}", issuer="X") for i in range(20)]
+    start, end = date(2026, 5, 4), date(2026, 5, 29)
+    monkeypatch.setattr(backtest, "falls", lambda db, keys, a, b: {k: -0.3 if k == "K0" else -0.1 for k in keys})
+    found = backtest.one_by_one(world, [(None, None, date(2026, 5, 1))], [stocks], [(start, end)], {start: -0.02}, {start: 1.0, end: 0.9})
+    first, = found["K0"]["drops"]
+    assert (first["crowded"], first["place"], first["of"], first["funds"]) == (True, 1, 20, 5)
+    assert first["stock"] == -0.3 and first["similar"] == pytest.approx(-0.1) and first["market"] == pytest.approx(-0.1)
+    last, = found["K19"]["drops"]
+    assert not last["crowded"] and "K19" not in last["twins"]  # never compared with itself

@@ -43,7 +43,7 @@ function EmailForm({ done, children }) {
   );
 }
 
-function Search({ pick }) {
+export function Search({ pick, label = "Which stock do you have in mind?", focus = true }) {
   const [text, setText] = useState("");
   const [result, setResult] = useState(null);
   const [again, setAgain] = useState(0);
@@ -60,8 +60,8 @@ function Search({ pick }) {
   return (
     <div className="finder">
       <form role="search" onSubmit={(e) => { e.preventDefault(); if (fresh && result.found[0]) choose(result.found[0]); }}>
-        <label htmlFor="finder">Which stock do you have in mind?</label>
-        <input id="finder" type="search" autoFocus autoComplete="off" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a company or ticker, like NVDA" />
+        <label htmlFor="finder">{label}</label>
+        <input id="finder" type="search" autoFocus={focus} autoComplete="off" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a company or ticker, like NVDA" />
       </form>
       {query && result && <div className="results" aria-live="polite">
         <ul>{result.found.map((c) => (

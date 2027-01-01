@@ -208,6 +208,18 @@ def past_test() -> dict:
     return {"result": None, "missing": backtest.missing()}
 
 
+@app.get("/api/backtest/{ticker}")
+def past_of_one(ticker: str) -> dict:
+    """What one stock did in each drop."""
+    if not backtest.STOCKS.exists():
+        return {"stock": None, "problem": "Run this once in Terminal, then try again: python backtest.py"}
+    made = backtest.STOCKS.stat().st_mtime
+    if data.get("singles_made") != made:
+        data["singles"], data["singles_made"] = json.loads(backtest.STOCKS.read_text()), made
+    stock = data["singles"].get(key(ticker.upper()))
+    return {"stock": stock, "problem": None if stock else f"{ticker.upper()} isn't in the test. None of your funds owned it when a drop began, or it was very small."}
+
+
 @app.get("/api/games")
 def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False, market: Literal["calm", "rough"] = "calm") -> list[dict]:
     """The 50 most crowded stocks, easiest to tip first."""

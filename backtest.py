@@ -28,6 +28,7 @@ from market import FAILS_PAGE, FILES, find_links, key, read_fails
 from prices import PRICES_DB
 
 RESULT = DB.parent / "backtest.json"
+STOCKS = DB.parent / "backtest_stocks.json"  # the same drops, one stock at a time
 DROP = 0.05       # a market drop: at least 5% from a high
 BAD_DAY = 0.015   # a bad day: the market falls 1.5% or more
 PAIRS = 3         # similar stocks for each crowded one
@@ -199,6 +200,50 @@ def daily_gap(db, pairs, start: date, end: date | None) -> dict[date, tuple[floa
         WHERE a IS NOT NULL AND b IS NOT NULL GROUP BY day ORDER BY day""", [start, end or date.max]).fetchall()}
 
 
+def one_by_one(db, plan, snapshots: list[list[dict]], drops, market: dict, level_on: dict) -> dict[str, dict]:
+    """{ticker without dots: what it did in each drop and on the bad days}. Each stock is compared with its own similar ones."""
+    result: dict[str, dict] = {}
+    for i, (_, _, day) in enumerate(plan):
+        stocks = snapshots[i]
+        end = plan[i + 1][2] if i + 1 < len(plan) else date.max
+        mine = [(a, b) for a, b in drops if day <= a < end]
+        bad = [d for d, change in market.items() if day < d <= end and change <= -BAD_DAY]
+        if not mine and not bad:
+            continue
+        rated = sorted((s for s in stocks if s["score"] is not None), key=lambda s: (-s["score"], s["cusip"]))
+        place = {s["cusip"]: n for n, s in enumerate(rated, 1)}
+        twins = {s["cusip"]: others for s, others in pair(stocks, groups(stocks, "main")[1])}
+        keys = {s["key"] for s in stocks}
+        fell = [(a, b, falls(db, keys, a, b)) for a, b in mine]
+        on_day: dict[str, dict] = {}
+        for k, d, change in db.execute("SELECT key, day, least(change, 1) FROM p.changes WHERE day IN (SELECT unnest(?))", [bad]).fetchall():
+            on_day.setdefault(k, {})[d] = change
+
+        for s in stocks:
+            others = twins.get(s["cusip"], [])
+            extra = lean(s, others) if others else 0.0
+            line = result.setdefault(s["key"], {"ticker": s["ticker"], "name": s["issuer"], "drops": [], "bad": []})
+            line |= {"ticker": s["ticker"], "name": s["issuer"]}
+            for a, b, change in fell:
+                if s["key"] not in change:
+                    continue
+                theirs = [change[o["key"]] for o in others if o["key"] in change]
+                size = level_on[b] / level_on[a] - 1
+                line["drops"].append({
+                    "start": a, "end": b, "market": size, "stock": change[s["key"]], "similar": float(np.mean(theirs)) + extra * size if theirs else None,
+                    "funds": s["funds"], "place": place.get(s["cusip"]), "of": len(rated), "crowded": place.get(s["cusip"], len(rated) + 1) <= max(1, round(len(rated) * VERSIONS["main"][2])),
+                    "beta": s["beta"], "ranking": day, "twins": [o["ticker"] for o in others]})
+            for d in bad:
+                theirs = [on_day[o["key"]][d] for o in others if d in on_day.get(o["key"], {})]
+                if d in on_day.get(s["key"], {}):
+                    line["bad"].append((market[d], on_day[s["key"]][d], float(np.mean(theirs)) + extra * market[d] if theirs else None))
+    for line in result.values():
+        days, both = line["bad"], [b for b in line["bad"] if b[2] is not None]
+        line["bad"] = {"count": len(days), "market": float(np.mean([b[0] for b in days])) if days else None, "stock": float(np.mean([b[1] for b in days])) if days else None,
+                       "matched": average([b[1] - b[2] for b in both])}
+    return result
+
+
 def average(values: list[float]) -> dict:
     """The average, and the range the true value is probably in (95%). Each DAY counts once, because stocks fall together."""
     n = len(values)
@@ -221,7 +266,7 @@ def verdict(bad: dict, drops: list[dict]) -> str:
     return "unclear"
 
 
-def run(db) -> dict:
+def run(db) -> tuple[dict, dict]:
     market = dict(db.execute("SELECT day, change FROM p.changes WHERE key = 'SPY' ORDER BY day").fetchall())
     closes, level = [], 1.0
     for day, change in market.items():
@@ -234,9 +279,10 @@ def run(db) -> dict:
     first = plan[0][2]
     drops = market_drops([c for c in closes if c[0] >= first])
 
-    rankings, paired = [], {name: [] for name in VERSIONS}
+    rankings, snapshots, paired = [], [], {name: [] for name in VERSIONS}
     for i, (quarter, before, day) in enumerate(plan):
         stocks = snapshot(db, quarter, before, day)
+        snapshots.append(stocks)
         line = {"quarter": quarter, "day": day, "stocks": len(stocks)}
         for name in VERSIONS:
             crowded, others = groups(stocks, name)
@@ -282,6 +328,8 @@ def run(db) -> dict:
         results[name] = summary | {"verdict": verdict(summary["bad"], found),
                                    "bad_days": [{"day": d, "market": market[d], "gap": g} for d, g in bad.items()]}
 
+    print("Looking at each stock on its own", flush=True)
+    singles = one_by_one(db, plan, snapshots, drops, market, level_on)
     everyone = [(c, o) for pairs in paired["main"] for c, o in pairs]
     def typical(field):
         return {"crowded": float(np.median([c[field] for c, _ in everyone])), "similar": float(np.median([s[field] for _, o in everyone for s in o]))}
@@ -291,7 +339,7 @@ def run(db) -> dict:
         "similar": {f: typical(f) for f in ("traded", "beta", "wobble", "run", "funds")} if everyone else {},
         "versions": [{"name": n, **{k: r[k] for k in ("bad", "drop_gap", "verdict")}, "worse": sum(d["gap"] < 0 for d in r["drops"]),
                       "drops": len(r["drops"])} for n, r in results.items()],
-    }
+    }, singles
 
 
 # ---------- getting ready
@@ -390,10 +438,11 @@ def main() -> None:
         return
     with connect() as db:
         load_names(db)
-        result = run(db)
-    part = RESULT.with_suffix(".part")
-    part.write_text(json.dumps(result, default=str))
-    part.replace(RESULT)
+        result, singles = run(db)
+    for path, content in ((STOCKS, singles), (RESULT, result)):
+        part = path.with_suffix(".part")
+        part.write_text(json.dumps(content, default=str))
+        part.replace(path)
     show(result)
     print("\nSaved. To see it in the app, run python app.py and open: Past test")
 

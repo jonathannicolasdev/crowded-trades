@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { day, niceName, percent, whole } from "./format.js";
 import { useJson } from "./useJson.js";
+import { Search } from "./Look.jsx";
 
 const signed = (v, digits = 1) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${percent(Math.abs(v), digits)}`);
 const ANSWERS = {
@@ -45,8 +46,41 @@ function Drop({ drop, largest }) {
   );
 }
 
+function OneStock({ ticker, drops, close }) {
+  const { data, failed } = useJson(`/api/backtest/${encodeURIComponent(ticker)}`);
+  if (failed) return <p className="problem" role="alert">That didn't load. Check that python app.py is still running.</p>;
+  if (!data) return <p>Looking it up…</p>;
+  if (!data.stock) return <p className="problem" role="alert">{data.problem}</p>;
+  const s = data.stock, name = niceName(s.name, s.ticker), bad = s.bad;
+  const largest = Math.max(...s.drops.flatMap((d) => [-d.market, -d.stock, -(d.similar ?? 0)]), 0.01);
+  const fair = s.drops.filter((d) => d.similar != null);
+  const worse = fair.filter((d) => d.stock < d.similar).length, crowded = s.drops.filter((d) => d.crowded).length;
+  const bar = (label, v, kind) => <div><span>{label}</span><i className={kind} style={{ width: `${(Math.max(0, -v) / largest) * 100}%` }} /><b>{signed(v)}</b></div>;
+  return (
+    <article className="story past one">
+      <p className="sub">{s.ticker} · in the market drops since {day(drops[0]?.start ?? s.drops[0]?.start)}</p>
+      <h2>{name} was crowded in <em>{crowded} of {s.drops.length}</em> drops</h2>
+      <p className="answer">{fair.length ? <>It fell more than similar stocks in <b>{worse} of {fair.length}</b>.</> : "No stock was similar enough to compare it with, so only the market is shown."}
+        {bad.count > 1 && <> On the {bad.count} bad days, it moved <b>{signed(bad.stock)}</b> on average while the market moved {signed(bad.market)}.</>}</p>
+      <ol className="drops">{s.drops.map((d) => (
+        <li key={d.start}>
+          <h4>{day(d.start)} to {day(d.end)} <span className={d.crowded ? "tag on" : "tag"}>{d.crowded ? "crowded then" : "not crowded then"}</span></h4>
+          <div className="fell">{bar("The market", d.market, "market")}{d.similar != null && bar("Similar stocks", d.similar, "similar")}{bar(name, d.stock, "crowded")}</div>
+          <p>{d.funds} of your funds owned it{d.place ? `, and it ranked ${whole(d.place)} of ${whole(d.of)}` : ", too few to rank it"}.{" "}
+            {d.similar != null ? <>It did <b>{percent(Math.abs(d.stock - d.similar))} {d.stock < d.similar ? "worse" : "better"}</b> than similar stocks ({d.twins.join(", ")}).</>
+              : <>It usually moved {d.beta.toFixed(1)}% for each 1% of the market, so about {signed(d.beta * d.market)} would have been normal for it.</>}</p>
+        </li>
+      ))}</ol>
+      <p className="caution"><b>One stock is a story, not a test.</b> A single company falls for its own reasons, like bad results, so this can't show that crowding caused anything. Only the comparison of hundreds of stocks below can hint at that.</p>
+      <p className="hint">Ranked with what was public when each drop began. "Crowded" means the top 10%.</p>
+      <p><button className="link" onClick={close}>Close</button></p>
+    </article>
+  );
+}
+
 export default function PastTest() {
   const [all, setAll] = useState(false);
+  const [one, setOne] = useState(null);
   const { data, failed } = useJson("/api/backtest");
   if (failed) return <p className="problem" role="alert">The result didn't load. Check that python app.py is still running.</p>;
   if (!data) return <p>Loading the result…</p>;
@@ -65,8 +99,10 @@ export default function PastTest() {
   const row = (label, field, show) => r.similar[field] && <tr><th scope="row">{label}</th><td className="n">{show(r.similar[field].crowded)}</td><td className="n">{show(r.similar[field].similar)}</td></tr>;
   return (
     <>
+      <Search pick={setOne} label="Check one stock in past drops" focus={false} />
+      {one && <OneStock key={one} ticker={one} drops={r.drops} close={() => setOne(null)} />}
       <article className="story past">
-        <p className="sub">When the market dropped, did crowded stocks fall more than similar ones?</p>
+        <p className="sub">All stocks together: when the market dropped, did crowded stocks fall more than similar ones?</p>
         <h2><em>{short}.</em></h2>
         <p className="answer">{long} Tested on real prices from {day(r.first)} to {day(r.last)}.</p>
 

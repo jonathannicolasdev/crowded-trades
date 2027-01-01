@@ -210,3 +210,4 @@ dialog::backdrop { background:#0a122288; }
 .past table, .limits .fold table { border-collapse:collapse; } .past th, .past td, .limits .fold th, .limits .fold td { padding:8px 20px 8px 0; text-align:left; border-bottom:1px solid var(--line); } .past th, .limits .fold thead th { font-size:.86rem; font-weight:500; color:var(--soft); } .limits .fold tbody th { font-weight:400; }
 .versions td small { color:var(--soft); } .fell .market { background:var(--soft); }
 .limits ol { padding-left:1.4em; } .limits ol li { list-style:decimal; padding-left:4px; } .limits ol li::before { content:none; }
+.one { margin-bottom:26px; } .tag { margin-left:8px; padding:2px 9px; border-radius:20px; background:var(--empty); font-size:.8rem; font-weight:500; } .tag.on { background:var(--out); color:var(--paper); }
