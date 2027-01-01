@@ -68,3 +68,11 @@ def worst_days(key: str, count: int = 6) -> dict | None:
         first, last, days = db.execute("SELECT min(day), max(day), count(*) FROM changes WHERE key = ?", [key]).fetchone()
         found = db.execute("SELECT day, -change FROM changes WHERE key = ? AND change < 0 ORDER BY change, day LIMIT ?", [key, count]).fetchall()
     return {"first": first, "last": last, "days": days, "worst": [{"day": d, "fall": f} for d, f in found]} if days else None
+
+
+def latest() -> dict[str, tuple[float, date]]:
+    """{ticker without dots: (closing price, day)}, the newest one we have for each stock."""
+    if not PRICES_DB.exists():
+        return {}
+    with duckdb.connect(str(PRICES_DB), read_only=True) as db:
+        return {key: (close, day) for key, close, day in db.execute("SELECT key, arg_max(close, day), max(day) FROM prices GROUP BY key").fetchall()}

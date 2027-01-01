@@ -113,10 +113,13 @@ def load() -> dict:
         if count := sum(bool(o["shares"]) for o in owners.get(cusip, [])):
             held.setdefault(key(ticker), {"id": cusip, "ticker": ticker, "name": name, "place": None, "funds": count})
     held.pop("", None)
+    # The newest closing price we have: from save_prices.py, or else from the quarter's last trading day.
+    closes = {k: (close, day) for k, close, day in db.execute(
+        "SELECT key, arg_max(close, day), max(day) FROM market.daily_volume WHERE quarter = ? GROUP BY key", [quarter]).fetchall()} | prices.latest()
     db.close()
     return {
         "board": {"quarter": quarter, "previous": before, "min_funds": MIN_FUNDS, "pace": PACE, "left_out": left_out, "funds": funds, "stocks": stocks},
-        "held": held, "rough": prices.rough_months(), "owners": owners, "options": options, "holdings": holdings, "filings": filings,
+        "held": held, "rough": prices.rough_months(), "closes": closes, "owners": owners, "options": options, "holdings": holdings, "filings": filings,
         "stocks": {stock["cusip"]: stock for stock in stocks}, "funds": {fund["fund"]: fund for fund in funds},
     }
 
@@ -177,6 +180,11 @@ def moves(stock: dict) -> dict:
     return {"calm": calm, "rough": calm * ROUGH, "first": None, "last": None}
 
 
+def price(stock: dict) -> dict | None:
+    close = data["closes"].get(key(stock["ticker"] or ""))
+    return close and {"close": close[0], "day": close[1]}
+
+
 @app.get("/api/game/{cusip}")
 def game(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = False, market: Literal["calm", "rough"] = "calm",
          start: Annotated[list[str] | None, Query()] = None) -> dict:
@@ -185,7 +193,7 @@ def game(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], focuse
     if not owners or not stock["daily_move"]:
         raise HTTPException(404, "There isn't enough data to play this one.")
     first = {max(owners, key=lambda o: (o.shares, o.fund)).fund} if start is None else set(start)
-    return {"cusip": cusip, "cost": rules.cost, "moves": moves(stock), **full_game(owners, first, stock["adv"], moves(stock)[market], rules)}
+    return {"cusip": cusip, "cost": rules.cost, "moves": moves(stock), "price": price(stock), **full_game(owners, first, stock["adv"], moves(stock)[market], rules)}
 
 
 @app.get("/api/shock/{cusip}")
@@ -196,7 +204,7 @@ def bad_news(cusip: str, rules: Annotated[Assumptions, Depends(assumptions)], fo
     owners = stock and players(cusip, focused)
     if not owners or not stock["daily_move"]:
         raise HTTPException(404, "There isn't enough data to play this one.")
-    return {"cusip": cusip, "moves": moves(stock), "history": prices.worst_days(key(stock["ticker"] or "")),
+    return {"cusip": cusip, "moves": moves(stock), "price": price(stock), "history": prices.worst_days(key(stock["ticker"] or "")),
             **shock(owners, stock["adv"], moves(stock)["rough"], rules, news / 100, limit / 100)}
 
 

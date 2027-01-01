@@ -9,6 +9,7 @@ export const money = (v) => {
   if (v >= 1e6) return `$${(v / 1e6).toFixed(0)}M`;
   return `$${Math.round(v).toLocaleString("en-US")}`;
 };
+export const usd = (v) => (v < 0 ? "−" : "") + Math.abs(v).toLocaleString("en-US", { style: "currency", currency: "USD" });
 export const day = (iso) =>
   iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "–";
 export const filingUrl = (cik, accession) =>

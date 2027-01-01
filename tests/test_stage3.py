@@ -108,6 +108,7 @@ def test_app_plays_the_same_game(client):  # noqa: F811
     assert client.get(url, params={"gain": -1}).status_code == 422
     assert [g["cusip"] for g in client.get("/api/games").json()]
     assert client.get("/api/game/NOPE").status_code == 404
+    assert client.get(url).json()["price"]["close"] > 0
     rough = client.get(url, params={"market": "rough"}).json()
     assert rough["move"] == rough["moves"]["rough"] == pytest.approx(2 * rough["moves"]["calm"])  # no saved prices here
     bad = client.get(url.replace("/game/", "/shock/"), params={"news": 50, "limit": 10}).json()
@@ -158,4 +159,5 @@ def test_prices_handle_splits_gaps_and_worst_days(tmp_path, monkeypatch):
     found = prices.worst_days("ABC", 2)
     assert found["worst"][0] == {"day": days[30], "fall": pytest.approx(0.1)} and found["worst"][1]["fall"] == pytest.approx(0.01)
     assert prices.worst_days("GAP")["worst"] == [] and prices.worst_days("NOPE") is None
+    assert prices.latest()["ABC"] == (pytest.approx(close / 10), days[-1])
     assert prices.rough_months()["ABC"][0] == pytest.approx(0.01 * 1.4826, rel=0.01)

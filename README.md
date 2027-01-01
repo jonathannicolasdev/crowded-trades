@@ -229,6 +229,8 @@ A fund sells only when that is truly better. When one fund sells, the price drop
 
 **When bad news hits,** the price falls first. Funds that have lost too much must sell, which pushes the price lower and can force the next funds out.
 
+Results are shown as **share prices**, starting from the newest closing price you have saved. You can type today's price instead.
+
 **This isn't a forecast.** What the funds own, the trading volume and the daily moves are real. What the funds expect and when they must sell are guesses you can change.
 
 <details>

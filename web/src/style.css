@@ -211,3 +211,4 @@ dialog::backdrop { background:#0a122288; }
 .versions td small { color:var(--soft); } .fell .market { background:var(--soft); }
 .limits ol { padding-left:1.4em; } .limits ol li { list-style:decimal; padding-left:4px; } .limits ol li::before { content:none; }
 .one { margin-bottom:26px; } .tag { margin-left:8px; padding:2px 9px; border-radius:20px; background:var(--empty); font-size:.8rem; font-weight:500; } .tag.on { background:var(--out); color:var(--paper); }
+.price input { display:block; width:100%; margin:6px 0 4px; padding:8px 11px; font-size:1.05rem; font-weight:600; background:var(--desk); border:1px solid var(--line); border-radius:7px; } .price small { color:var(--soft); } .price .link { padding:0; }
