@@ -1,4 +1,5 @@
 """The web app must show the same numbers as the databases. Run: python -m pytest"""
+import json
 import sys
 from pathlib import Path
 
@@ -47,3 +48,27 @@ def test_details_and_missing_pages(client):
     assert [h["ticker"] for h in fund["holdings"]] == ["AAA", "BBB"] and fund["filings"][0]["status"] == "used"
     assert client.get("/api/stocks/NOPE").status_code == client.get("/api/funds/NOPE").status_code == 404
     assert "Crowded trades" in client.get("/").text
+
+
+def test_why_streams_sections_and_explains_problems(client, monkeypatch):
+    part = {"section": "funds", "title": "T", "sentences": [], "sources": [], "found": 0, "removed": {}}
+    asked = []
+
+    def explain(cusip, ticker, owners):
+        asked.append((cusip, ticker, sorted(owners)))
+        yield part
+
+    monkeypatch.setattr(web.library, "documents", lambda **wanted: [{"document": "K1"}] if "cusip" in wanted else [])
+    monkeypatch.setattr(web.explain, "explain", explain)
+    web.answers.clear()
+    for _ in range(2):
+        assert [json.loads(line) for line in client.get(f"/api/why/{A}").text.splitlines()] == [part]
+    assert asked == [(A, "AAA", ["Fund 1", "Fund 2", "Fund 3"])]  # the second time came from memory
+
+    def broken(**wanted):
+        raise web.library.LibraryError("Qdrant isn't running.")
+    monkeypatch.setattr(web.library, "documents", broken)
+    monkeypatch.setattr(web.library, "ready", broken)
+    assert json.loads(client.get(f"/api/why/{A}").text) == {"problem": "Qdrant isn't running."}
+    assert client.get("/api/why").json()["problem"] == "Qdrant isn't running."
+    assert client.get("/api/why/NOPE").status_code == 404

@@ -24,7 +24,7 @@ This project reads the SEC's free 13F filings, ranks stocks by how crowded they 
 | 1 | Load filings from 30 hedge funds, with amendments and options handled correctly | ✅ Built |
 | 2 | Rank stocks by crowding, and explore the result in a web app | ✅ Built |
 | 3 | Exit game: when does holding stop being the best choice? | ✅ Built |
-| 4 | Explain why funds own a stock, using AI that cites its sources | Planned |
+| 4 | Explain why funds own a stock, using AI that cites its sources | ✅ Built |
 | 5 | Test on the past: did crowded stocks fall more? | Planned |
 
 ## 🧩 How it works
@@ -39,13 +39,17 @@ flowchart LR
     F --> H["Exit game"]
     F --> G["Web app"]
     H --> G
+    I["Company reports, Schedule 13D<br/>and fund letters"] --> J[("Qdrant")]
+    J --> K["AI summary<br/>each sentence checked"]
+    K --> G
     style D fill:#1746c7,color:#fff,stroke:#1746c7
+    style J fill:#1746c7,color:#fff,stroke:#1746c7
     style F fill:#c2185b,color:#fff,stroke:#c2185b
 ```
 
 Three rules hold at every stage:
 
-1. **Numbers come from code and DuckDB, never from AI.** No AI is used so far.
+1. **Numbers come from code and DuckDB, never from AI.** The AI only writes words, and a sentence with a number in it is removed.
 2. **Every result shows its filing date**, because that is when the public could first see it.
 3. **Every report says that short positions are missing.**
 
@@ -84,13 +88,15 @@ python check_crowding.py
 python crowd.py
 ```
 
+**Stage 4 (optional):** explain why funds own a stock. This needs [Docker](https://www.docker.com/products/docker-desktop/) and [Ollama](https://ollama.com/), both free. The setup is [below](#-why-they-own-it). Everything else works without them.
+
 ## 🖥️ See it in your browser
 
 ```bash
 python app.py
 ```
 
-It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it. No internet connection is needed once the data is loaded.
+It opens <http://localhost:8010>, which only your own computer can reach. Press `Ctrl + C` to stop it. No internet connection is needed once the data is loaded, including for the AI.
 
 **To open it again another day:**
 
@@ -119,6 +125,8 @@ python app.py
 **The funds** shows how much of each fund sits in the most crowded stocks.
 
 **Exit game** lets you ask what happens if some funds start selling. It is explained [below](#-the-exit-game).
+
+**Why they own it** looks for reasons in documents. It is explained [below](#-why-they-own-it).
 
 You can change how fast the funds sell, or hide the five that own a bit of everything. Click any company or fund for its positions, options, filing dates and a link to each filing on sec.gov.
 
@@ -213,6 +221,56 @@ python game.py SE --start "Tiger Global" --gain 5
 
 Read more: [the square-root law](https://arxiv.org/html/2502.16246v2) and [how selling by one trader makes others sell](https://www.nber.org/papers/w10755).
 
+## 💬 Why they own it
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/why-dark.png">
+  <img src="docs/why-light.png" alt="The Why they own it page: what the funds said, what the company does, what could attract an investor and what could go wrong, each sentence with a numbered source">
+</picture>
+
+A 13F filing says what a fund owns, never why. So this stage collects documents, finds the passages that matter and lets an AI on your own computer summarise them. This is called RAG.
+
+| Document | What it tells you |
+|---|---|
+| Schedule 13D | The fund's own reasons. Funds that own over 5% and want to influence a company must file one |
+| Fund letters you add | The fund's own view, if it mentions the company |
+| The company's annual and quarterly report | What the company does, its plans and its risks. **Not** why a fund bought it |
+
+Most funds never explain a purchase in public. When nothing from the funds is found, the page says their reasons aren't known, and the AI isn't asked to guess.
+
+**What stops the AI from making things up?** Code checks each sentence and removes it if it has no source, contains a number, or shares too few words with the passage it cites. The page shows how many were removed. These checks catch many mistakes, **not all**, so open the sources.
+
+**Set it up once:**
+
+```bash
+docker run -d --name qdrant -p 127.0.0.1:6333:6333 -v qdrant_data:/qdrant/storage qdrant/qdrant:v1.21.0
+ollama pull qwen3.5:4b
+```
+
+If you already run Qdrant on port 6333, skip the first line. This project keeps its documents in a separate collection called `crowded_trades`.
+
+**Then fill your library and ask:**
+
+```bash
+export SEC_EMAIL="you@example.com"
+python library.py --top 12
+python explain.py SE
+```
+
+Or open the app and pick **Why they own it**. Run `library.py` again after new filings come out. It replaces old reports.
+
+**To add fund letters,** put PDF or text files in `letters/`, named with the fund and the date, like `Greenlight 2026-10-20.pdf`. Then run `python library.py --letters`. Git ignores them, because letters usually belong to the fund.
+
+**Limits:** only Schedule 13Ds from the last two years are read. Foreign companies file yearly reports but no 10-Q, so their information can be older.
+
+## 💾 Save prices for stage 5
+
+Stage 5 needs daily prices, and Massive's free plan only goes back two years. This saves them before the oldest days disappear. It takes about 1 hour 45 minutes, and you can stop and continue at any time.
+
+```bash
+python save_prices.py
+```
+
 ## 📝 How filings are handled
 
 | Situation | What the code does |
@@ -233,6 +291,8 @@ Read more: [the square-root law](https://arxiv.org/html/2502.16246v2) and [how s
 | Holdings | [SEC Form 13F data sets](https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets) |
 | Trading volume, splits and security types | [Massive](https://massive.com/docs), free account |
 | CUSIP to ticker | [SEC fails-to-deliver files](https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data), used only as a dictionary |
+| Company reports and Schedule 13D | [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces), at most 5 requests a second |
+| Fund letters | Files you add yourself |
 
 ### Trading volume
 
@@ -266,6 +326,10 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 | `check_crowding.py` | Checks tickers and volume |
 | `crowd.py` | Shows the ranking, or one stock |
 | `game.py` | Rules of the exit game |
+| `library.py` | Collects documents and searches them |
+| `explain.py` | Asks the AI and checks every sentence |
+| `letters/` | Your fund letters, never uploaded |
+| `save_prices.py` | Saves daily prices for stage 5 |
 | `app.py` | Serves the web app |
 | `web/src/` | The web app's React code |
 | `web/dist/` | The finished build that `app.py` serves |
@@ -275,4 +339,4 @@ Massive's free plan is for personal use. The data it sends stays in `data/`, whi
 
 ## Built with
 
-[DuckDB](https://duckdb.org/) · [FastAPI](https://fastapi.tiangolo.com/) · [React](https://react.dev/) · [Python](https://www.python.org/) · [HTTPX](https://www.python-httpx.org/) · [pytest](https://pytest.org/)
+[DuckDB](https://duckdb.org/) · [FastAPI](https://fastapi.tiangolo.com/) · [Qdrant](https://qdrant.tech/) · [FastEmbed](https://github.com/qdrant/fastembed) · [Ollama](https://ollama.com/) · [React](https://react.dev/) · [Python](https://www.python.org/) · [HTTPX](https://www.python-httpx.org/) · [pytest](https://pytest.org/)

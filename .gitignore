@@ -27,3 +27,7 @@ __pycache__/
 
 # Web app: the source and the finished build are kept, its tools are not
 node_modules/
+
+# Fund letters stay on your computer
+letters/*
+!letters/README.md

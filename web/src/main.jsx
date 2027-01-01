@@ -4,13 +4,14 @@ import Summary from "./Summary.jsx";
 import Matrix from "./Matrix.jsx";
 import Pace from "./Pace.jsx";
 import Game from "./Game.jsx";
+import Why from "./Why.jsx";
 import Changes from "./Changes.jsx";
 import Funds from "./Funds.jsx";
 import Details from "./Details.jsx";
 import { BROAD, STYLES, day, niceName, whole } from "./format.js";
 import "./style.css";
 
-const TABS = { summary: "Summary", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game" };
+const TABS = { summary: "Summary", matrix: "Who owns what", changes: "What changed", funds: "The funds", game: "Exit game", why: "Why they own it" };
 
 function App() {
   const [board, setBoard] = useState(null);
@@ -20,6 +21,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [pace, setPace] = useState(20);
   const [open, setOpen] = useState(null); // { stock } or { fund }
+  const [asked, setAsked] = useState(null); // the stock to explain
 
   useEffect(() => {
     fetch("/api/board")
@@ -104,6 +106,7 @@ function App() {
         {tab === "matrix" && <Matrix stocks={shown} total={stocks.length} funds={funds} open={setOpen} searching={!!search.trim()} />}
         {tab === "changes" && <Changes stocks={shown} previous={board.previous} open={setOpen} />}
         {tab === "game" && <Game stocks={shown} focused={focused} open={setOpen} />}
+        {tab === "why" && <Why stocks={shown} quarter={board.quarter} picked={asked} setPicked={setAsked} open={setOpen} />}
         {tab === "funds" && <Funds funds={funds} open={setOpen} />}
       </main>
       <footer className="wrap">
@@ -122,7 +125,8 @@ function App() {
           {board.left_out.length > 0 && ` No volume was found for ${board.left_out.length} stocks: ${board.left_out.slice(0, 6).join(", ")}${board.left_out.length > 6 ? " and others" : ""}.`}
         </p>
       </footer>
-      {open && <Details item={open} board={board} pace={pace} open={setOpen} close={() => setOpen(null)} />}
+      {open && <Details item={open} board={board} pace={pace} open={setOpen} close={() => setOpen(null)}
+        why={(cusip) => { setOpen(null); setSearch(""); setAsked(cusip); setTab("why"); window.scrollTo(0, 0); }} />}
     </>
   );
 }

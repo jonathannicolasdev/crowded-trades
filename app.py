@@ -4,6 +4,7 @@
 
 It reads the databases once, when it starts. After running build.py or market.py, start it again.
 """
+import json
 import threading
 import webbrowser
 from contextlib import asynccontextmanager
@@ -13,8 +14,11 @@ from typing import Annotated
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+import explain
+import library
 from common import ROOT, open_all
 from crowd import quarters
 from game import Assumptions, Owner, full_game, summary
@@ -170,6 +174,45 @@ def games(rules: Annotated[Assumptions, Depends(assumptions)], focused: bool = F
         owners = players(stock["cusip"], focused)
         found.append({"cusip": stock["cusip"], "owners": len(owners), **summary(owners, stock["adv"], stock["daily_move"], rules)})
     return sorted(found, key=lambda g: (g["tip"] is None, g["tip"] or 0, -g["full_drop"]))
+
+
+# Why they own it. The AI writes words only, and explain.py checks every sentence first.
+answers: dict[tuple, list[dict]] = {}
+
+
+@app.get("/api/why")
+def why_ready() -> dict:
+    """Which stocks the library can explain."""
+    try:
+        return {"ready": library.ready(), "problem": None, "model": explain.AI_MODEL}
+    except explain.PROBLEMS as problem:
+        return {"ready": {}, "problem": explain.message(problem), "model": explain.AI_MODEL}
+
+
+@app.get("/api/why/{cusip}")
+def why(cusip: str) -> StreamingResponse:
+    """One line of JSON for each finished section."""
+    stock = data["stocks"].get(cusip)
+    if not stock:
+        raise HTTPException(404, "That stock isn't in the ranking.")
+
+    def sections():
+        try:
+            owners = [o["fund"] for o in data["owners"][cusip] if o["shares"]]
+            letters = [d["document"] for d in library.documents(kind="letter")]
+            known = (cusip, *sorted(d["document"] for d in library.documents(cusip=cusip)), *sorted(letters))
+            if known not in answers:  # asking the AI takes a while, so each answer is kept until the library changes
+                parts = []
+                for part in explain.explain(cusip, stock["ticker"] or stock["name"], owners):
+                    parts.append(part)
+                    yield json.dumps(part) + "\n"
+                answers[known] = parts
+            else:
+                yield from (json.dumps(part) + "\n" for part in answers[known])
+        except explain.PROBLEMS as problem:
+            yield json.dumps({"problem": explain.message(problem)}) + "\n"
+
+    return StreamingResponse(sections(), media_type="application/x-ndjson", headers={"Content-Encoding": "identity"})
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web" / "dist", html=True))

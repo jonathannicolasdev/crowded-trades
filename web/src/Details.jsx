@@ -10,7 +10,7 @@ function Source({ cik, accessions }) {
   ));
 }
 
-function Stock({ stock, info, open, pace }) {
+function Stock({ stock, info, open, pace, why }) {
   const now = info.owners.filter((o) => o.shares);
   const gone = info.owners.filter((o) => !o.shares && o.comparable);
   const alone = (shares) => shares / ((stock.adv * pace) / 100);
@@ -22,6 +22,7 @@ function Stock({ stock, info, open, pace }) {
       </p>
       {stock.maybe_split && <p className="hint">The company probably split its shares, so changes in share counts mean nothing here.</p>}
       <p className="hint">{whole(stock.shares)} shares ÷ ({whole(Math.round(stock.adv))} traded on an average day × {pace}%) = {days(alone(stock.shares))} days</p>
+      <p><button className="main" onClick={() => why(stock.cusip)}>Why do they own it?</button></p>
       <h3>Who owns it</h3>
       <div className="scroll"><table className="plain">
         <thead><tr><th scope="col">Fund</th><th scope="col" className="number">Size in fund</th><th scope="col" className="number">Value</th><th scope="col" className="number">Shares</th><th scope="col" className="number">Days alone</th><th scope="col" className="number">Change</th><th scope="col">Filed</th><th scope="col">Source</th></tr></thead>
@@ -80,7 +81,7 @@ function Fund({ fund, info, open, ranked }) {
   );
 }
 
-export default function Details({ item, board, pace, open, close }) {
+export default function Details({ item, board, pace, open, close, why }) {
   const dialog = useRef(null);
   const [info, setInfo] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -105,7 +106,7 @@ export default function Details({ item, board, pace, open, close }) {
         <p className="sub">{stock ? `${stock.ticker ?? "No ticker"} · filed as ${stock.filed_name} · CUSIP ${stock.cusip}` : STYLE_NAMES[fund.style] ?? fund.style} · held on {day(board.quarter)}</p>
         {failed && <p role="alert">The details didn't load. Check that python app.py is still running.</p>}
         {!info && !failed && <p>Loading…</p>}
-        {info && (stock && info.owners ? <Stock stock={stock} info={info} open={open} pace={pace} /> : fund && info.holdings ? <Fund fund={fund} info={info} open={open} ranked={ranked} /> : null)}
+        {info && (stock && info.owners ? <Stock stock={stock} info={info} open={open} pace={pace} why={why} /> : fund && info.holdings ? <Fund fund={fund} info={info} open={open} ranked={ranked} /> : null)}
         <p className="hint">Short positions are missing from these filings.</p>
       </div>
     </dialog>

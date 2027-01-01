@@ -164,3 +164,14 @@ dialog::backdrop { background:#0a122288; }
 .compare { margin-top:34px; } .limits { margin-top:30px; max-width:92ch; } .limits li { margin-bottom:7px; padding-left:16px; position:relative; } .limits li::before { content:"–"; position:absolute; left:0; color:var(--soft); }
 @media (prefers-color-scheme:dark) { .chips [aria-pressed=true] { color:#1b0d05; } }
 @media (max-width:900px) { .game .story { order:0; } } @media (max-width:640px) { .chain li { grid-template-columns:1fr; } }
+
+/* Why they own it */
+.why .facts { margin:18px 0 0; } .why .main { margin:8px 0; } .why .story .link { padding-left:0; }
+.ai { display:inline-block; padding:6px 12px; border-radius:7px; background:var(--mark); color:#10264d; font-size:.9rem; }
+.part { max-width:68ch; margin:22px 0 0; } .part h3 { margin:0 0 5px; font-size:1.1rem; } .part p { margin:0 0 6px; } .part.waiting { color:var(--soft); }
+.cite { display:inline-block; min-width:1.5em; margin-left:2px; padding:0 .35em; border-radius:5px; background:var(--empty); font-size:.78em; font-weight:700; text-align:center; text-decoration:none; } .cite:hover { background:var(--ink); color:var(--paper); }
+.sources { margin:0 0 18px; padding:0; list-style:none; } .sources li { display:grid; grid-template-columns:2em minmax(0,1fr); padding:9px 8px; border-top:1px solid var(--line); scroll-margin-top:20px; } .sources li:target { background:var(--hover); box-shadow:inset 4px 0 var(--mark); }
+.sources p { margin:0; } .sources summary { color:var(--link); cursor:pointer; font-size:.9rem; } .sources blockquote { margin:6px 0 4px; padding-left:14px; border-left:3px solid var(--line); font-size:.92rem; overflow-wrap:anywhere; }
+.command { margin:8px 10px 14px; padding:10px 14px; overflow-x:auto; background:var(--empty); border-radius:8px; font:.86rem/1.6 ui-monospace,Menlo,monospace; } .story .command { margin-inline:0; }
+.problem { padding:11px 15px; border-left:4px solid var(--out); background:var(--hover); border-radius:0 8px 8px 0; }
+@media (max-width:900px) { .why .story { order:0; } }
