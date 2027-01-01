@@ -107,3 +107,10 @@ def test_documents_need_an_email_and_then_go_to_the_right_place(client, listed, 
     assert asked == [(A, "AAA", {"1": "Fund 1", "2": "Fund 2", "3": "Fund 3"}), (None, "ZZ-B", {})]
     company = client.get("/api/company/ZZ-B").json()
     assert (company["id"], company["owners"], company["place"]) == ("CIK77", [], None)
+
+
+def test_the_browser_always_checks_for_a_newer_page(client):
+    first = client.get("/")
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-cache"
+    again = client.get("/", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"  # nothing new, so nothing is sent again

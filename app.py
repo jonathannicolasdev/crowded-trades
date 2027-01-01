@@ -366,7 +366,16 @@ def why(ticker: str) -> StreamingResponse:
     return StreamingResponse(sections(), media_type="application/x-ndjson", headers={"Content-Encoding": "identity"})
 
 
-app.mount("/", StaticFiles(directory=ROOT / "web" / "dist", html=True))
+class Pages(StaticFiles):
+    """The web app. The browser must ask for a newer version each time, or it keeps showing the old one after an update."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", Pages(directory=ROOT / "web" / "dist", html=True))
 
 if __name__ == "__main__":
     threading.Timer(2.5, webbrowser.open, [f"http://localhost:{PORT}"]).start()
